@@ -27,7 +27,10 @@ from custom_components.vaillant_vsmart_ng.room_setpoint import (
 )
 
 
-def status(mode, setpoint, reachable=True, room_id="room"):
+MANUAL_END_TIME = 1795350676
+
+
+def status(mode, setpoint, reachable=True, room_id="room", end_time=MANUAL_END_TIME):
     """Build a homestatus room as a library exposing therm_setpoint_mode parses it."""
     return SimpleNamespace(
         room_id=room_id,
@@ -35,7 +38,7 @@ def status(mode, setpoint, reachable=True, room_id="room"):
         setpoint_temperature=setpoint,
         reachable=reachable,
         setpoint_mode=mode,
-        setpoint_end_time=1795350676 if mode == "manual" else None,
+        setpoint_end_time=end_time if mode == "manual" else None,
     )
 
 
@@ -88,7 +91,7 @@ def test_room_setpoint_maps_to_its_thermostat_by_module_id():
     result = resolve_room_setpoints(
         homes, devices, {"home": {"room": status("manual", 16.5)}}
     )
-    assert result == {"thermostat": RoomSetpoint("manual", 16.5)}
+    assert result == {"thermostat": RoomSetpoint("manual", 16.5, MANUAL_END_TIME)}
 
 
 def test_library_without_setpoint_mode_falls_back_to_legacy():
@@ -138,6 +141,23 @@ def test_non_thermostat_modules_are_ignored():
     assert resolve_room_setpoints(
         homes, devices, {"home": {"room": status("manual", 16.5)}}
     ) == {}
+
+
+def test_conflicting_end_times_keep_mode_and_temperature():
+    """Keep the agreed values and suppress an ambiguous deadline."""
+    homes, devices = topology()
+    homes[1].rooms = [
+        SimpleNamespace(id=room_id, module_ids=["thermostat"])
+        for room_id in ("living", "study", "hall")
+    ]
+    statuses = {"home": {
+        "living": status("manual", 16.5, room_id="living"),
+        "study": status("manual", 16.5, room_id="study", end_time=MANUAL_END_TIME + 60),
+        "hall": status("manual", 16.5, room_id="hall"),
+    }}
+    assert resolve_room_setpoints(homes, devices, statuses) == {
+        "thermostat": RoomSetpoint("manual", 16.5)
+    }
 
 
 # Selection -------------------------------------------------------------------
@@ -192,6 +212,35 @@ def test_back_to_auto_shows_in_the_next_refresh():
                      {"thermostat": RoomSetpoint("home", 16.0)})
     assert entity.hvac_mode == HVACMode.AUTO
     assert entity.native_target_temperature == 16.0
+    assert entity.extra_state_attributes == {"setpoint_end_time": None}
+
+
+def test_manual_setpoint_end_time_changes_while_still_in_heat():
+    """Expose the reported deadline and reflect a changed override."""
+    entity = climate(legacy(manual=True, target=16.5), {
+        "thermostat": RoomSetpoint("manual", 16.5, MANUAL_END_TIME),
+    })
+    assert entity.hvac_mode == HVACMode.HEAT
+    assert entity.extra_state_attributes == {
+        "setpoint_end_time": "2026-11-22T12:31:16+00:00"
+    }
+
+    entity.coordinator.data.room_setpoints["thermostat"] = RoomSetpoint(
+        "manual", 17.0, MANUAL_END_TIME + 60
+    )
+    assert entity.hvac_mode == HVACMode.HEAT
+    assert entity.extra_state_attributes == {
+        "setpoint_end_time": "2026-11-22T12:32:16+00:00"
+    }
+
+
+@pytest.mark.parametrize("end_time", [None, 0, True, 10**30])
+def test_invalid_manual_end_time_is_unavailable(end_time):
+    """Invalid or absent deadlines leave the attribute unavailable."""
+    entity = climate(legacy(manual=True, target=16.5), {
+        "thermostat": RoomSetpoint("manual", 16.5, end_time),
+    })
+    assert entity.extra_state_attributes == {"setpoint_end_time": None}
 
 
 @pytest.mark.parametrize("room_setpoints", [
@@ -204,6 +253,7 @@ def test_unknown_or_missing_room_mode_uses_legacy(room_setpoints):
     entity = climate(legacy(manual=True, target=17.0), room_setpoints)
     assert entity.hvac_mode == HVACMode.HEAT
     assert entity.native_target_temperature == 17.0
+    assert entity.extra_state_attributes == {"setpoint_end_time": None}
 
 
 def test_room_mode_without_setpoint_keeps_legacy_target():
@@ -244,7 +294,9 @@ async def test_coordinator_resolves_fresh_room_setpoints_every_refresh(hass):
     coordinator = VaillantCoordinator(hass, client)
 
     first = await coordinator._update_method()
-    assert first.room_setpoints == {"thermostat": RoomSetpoint("manual", 16.5)}
+    assert first.room_setpoints == {
+        "thermostat": RoomSetpoint("manual", 16.5, MANUAL_END_TIME)
+    }
     client.async_get_home_status_snapshot.assert_awaited_once_with("home")
 
     second = await coordinator._update_method()

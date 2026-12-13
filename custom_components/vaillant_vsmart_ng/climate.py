@@ -1,7 +1,7 @@
 """The Vaillant vSMART climate platform."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import logging
 
 from homeassistant.components.climate import ClimateEntity
@@ -109,6 +109,19 @@ class VaillantClimate(VaillantModuleEntity, ClimateEntity):
         """Return the targeted room temperature."""
 
         return self._setpoint.temperature
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Expose the cloud-reported end of the current manual setpoint in UTC."""
+        end_time = self._setpoint.end_time
+        if type(end_time) is not int or end_time <= 0:
+            return {"setpoint_end_time": None}
+
+        try:
+            end_time_utc = datetime.fromtimestamp(end_time, timezone.utc).isoformat()
+        except (OverflowError, OSError, ValueError):
+            end_time_utc = None
+        return {"setpoint_end_time": end_time_utc}
 
     @property
     def hvac_action(self) -> HVACAction:
