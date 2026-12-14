@@ -8,7 +8,7 @@ on:
       version:
         description: "Expected integration version in manifest.json"
         required: true
-        default: "0.2.1"
+        default: "0.2.2"
         type: string
 
 permissions:

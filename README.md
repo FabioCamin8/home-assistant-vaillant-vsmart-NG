@@ -37,6 +37,14 @@ Additional improvements include:
 
 Polling occurs approximately every five minutes. Available entities and controls depend on your equipment and API capabilities.
 
+### Manual setpoint end time
+
+Starting with version `0.2.2`, the climate entity exposes `setpoint_end_time`
+as an ISO 8601 timestamp in UTC when the Vaillant cloud reports the end of a
+manual temperature override. You can use it in a dashboard and convert it to
+local time. The attribute is `None` when the thermostat follows its schedule
+or when the cloud does not provide a usable deadline.
+
 ## Installation
 
 ### HACS / Marketplace — recommended

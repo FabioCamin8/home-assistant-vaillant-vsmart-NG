@@ -8,7 +8,7 @@ from homesdata rooms[].module_ids; never rely on room order.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Room therm_setpoint_mode values with a known climate meaning. Anything else
 # (away, frost guard, off, ...) is left to the legacy endpoint.
@@ -23,6 +23,7 @@ class RoomSetpoint:
 
     mode: str
     temperature: float | None
+    end_time: int | None = None
 
 
 def resolve_room_setpoints(homes, devices, statuses_by_home) -> dict[str, RoomSetpoint]:
@@ -52,17 +53,28 @@ def resolve_room_setpoints(homes, devices, statuses_by_home) -> dict[str, RoomSe
             mode = getattr(status, "setpoint_mode", None)
             if not isinstance(mode, str) or not mode:
                 continue
-            setpoint = RoomSetpoint(mode, status.setpoint_temperature)
+            end_time = (
+                getattr(status, "setpoint_end_time", None)
+                if mode == SETPOINT_MODE_MANUAL
+                else None
+            )
+            setpoint = RoomSetpoint(mode, status.setpoint_temperature, end_time)
 
             for module_id in room.module_ids:
                 if module_id not in thermostat_ids or module_id in ambiguous:
                     continue
-                if module_id in setpoints and setpoints[module_id] != setpoint:
+                previous = setpoints.get(module_id)
+                if previous is None:
+                    setpoints[module_id] = setpoint
+                elif (previous.mode, previous.temperature) != (
+                    setpoint.mode, setpoint.temperature
+                ):
                     # Conflicting sources: fall back to the legacy endpoint.
                     setpoints.pop(module_id, None)
                     ambiguous.add(module_id)
-                else:
-                    setpoints[module_id] = setpoint
+                elif previous.end_time != setpoint.end_time:
+                    # Preserve the agreed mode and temperature if only expiry differs.
+                    setpoints[module_id] = replace(previous, end_time=None)
 
     return setpoints
 
@@ -82,6 +94,7 @@ class SelectedSetpoint:
     mode_source: str
     temperature: float | None
     temperature_source: str
+    end_time: int | None = None
 
 
 def select_climate_setpoint(room_setpoint: RoomSetpoint | None, module) -> SelectedSetpoint:
@@ -119,4 +132,7 @@ def select_climate_setpoint(room_setpoint: RoomSetpoint | None, module) -> Selec
         )
         temperature_source = SOURCE_LEGACY
 
-    return SelectedSetpoint(mode, mode_source, temperature, temperature_source)
+    return SelectedSetpoint(
+        mode, mode_source, temperature, temperature_source,
+        end_time=usable.end_time if usable is not None and mode == SETPOINT_MODE_MANUAL else None,
+    )

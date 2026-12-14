@@ -1,5 +1,11 @@
 # Changelog — Home Assistant Vaillant vSMART NG
 
+## 0.2.2 — Manual setpoint end time
+
+- Expose the cloud-reported end of a manual temperature override as the climate entity's `setpoint_end_time` attribute in ISO 8601 UTC. The value is `None` when the schedule is active or the deadline is unavailable.
+- A [Marketplace beta test](https://github.com/LEOSCHUMY/home-assistant-vaillant-vsmart-NG/issues/40#issuecomment-7691496246) on Home Assistant 2026.12.2 confirmed that the deadline matched the Vaillant app, updated when the manual target changed, and cleared on return to the schedule.
+- Run the current regression environment on Home Assistant 2026.12.2. The declared minimum remains Home Assistant 2024.5.
+
 ## 0.2.1 — Climate state, commands and device linkage
 
 ### Fixes
