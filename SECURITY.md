@@ -6,7 +6,11 @@ Home Assistant installs the integration requirement from custom_components/vaill
 
 The current regression environment uses HA 2026.12.2 / Python 3.14 and installs the published library 0.4.0 from PyPI. Integration 0.2.0 uses library 0.3.0. The maintained tests use a small real-HA fixture with a mocked cloud client. They test coordinator/entity behavior, not integration config-entry loading, real authentication or every device control. No third-party HA test harness or resolver overrides are needed.
 
-requirements-compat.txt is an isolated HA 2024.5.0 / Python 3.12 compatibility environment. Its historic core dependencies can have known vulnerabilities: passing those tests establishes API compatibility only. Do not deploy it as a security baseline or use its package versions to downgrade a running HA installation. Dependabot deliberately excludes this fixed compatibility file. The minimum in hacs.json is unchanged and does not certify that old HA releases are secure.
+requirements-compat.txt is an isolated HA 2024.5.0 / Python 3.12 compatibility environment. Its historic core dependencies can have known vulnerabilities: passing those tests establishes API compatibility only. Do not deploy it as a security baseline or use its package versions to downgrade a running HA installation. Dependabot excludes this file from scheduled version updates. Security alerts can still appear. Review test tooling separately and keep it patched without raising the HA compatibility baseline. The minimum in hacs.json is unchanged and does not certify that old HA releases are secure.
+
+## Compatibility alert review
+
+The compatibility tests construct a Home Assistant instance in a temporary directory and mock the cloud client. The current suite does not start onboarding or the HTTP server, render Map or Statistics Graph cards, load Downloader or Konnected, or enable IPP discovery via Zeroconf. Reassess the relevant HA advisories if the fixture, enabled components, network exposure or runner isolation changes. Limit any risk acceptance to the reviewed alert and this test manifest.
 
 ## Audits and updates
 
