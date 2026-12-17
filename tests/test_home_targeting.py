@@ -96,9 +96,14 @@ def test_ambiguous_placement_has_no_target(homes):
     assert target_room(homes, "thermostat") is None
 
 
+def module(module_id: str | None, module_type: str = "NAThermVaillant"):
+    """Build a module of a boiler, a thermostat by default."""
+    return SimpleNamespace(id=module_id, type=module_type)
+
+
 def coordinator_for(homes: list[Home]) -> MagicMock:
     """Build coordinator data for one boiler with one thermostat."""
-    thermostat = SimpleNamespace(id="thermostat")
+    thermostat = module("thermostat")
     device = SimpleNamespace(
         id="device", modules=[thermostat], setpoint_default_duration=60
     )
@@ -164,6 +169,63 @@ async def test_operation_mode_sets_the_boiler_system_mode(operation_mode, system
         "device", "thermostat", system_mode
     )
     coordinator.data.client.async_set_home_data.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "modules",
+    [
+        [module("other", "NAVaillant"), module("thermostat")],
+        [module("thermostat"), module("other", "NAVaillant")],
+        [module(None), module("thermostat")],
+        [module("thermostat"), module("thermostat")],
+    ],
+    ids=["thermostat-last", "thermostat-first", "other-without-id", "repeated"],
+)
+async def test_operation_mode_finds_the_thermostat_in_any_order(modules):
+    """The one thermostat with an ID is the target, wherever the API lists it."""
+    coordinator = coordinator_for(TWO_HOMES)
+    coordinator.data.devices["device"].modules = modules
+
+    await VaillantWaterHeater(coordinator, "device").async_set_operation_mode(
+        OPERATION_HEATING
+    )
+
+    coordinator.data.client.async_set_system_mode.assert_awaited_once_with(
+        "device", "thermostat", SystemMode.WINTER
+    )
+
+
+@pytest.mark.parametrize(
+    "modules",
+    [
+        [],
+        [module(None)],
+        [module("")],
+        [module("other", "NAVaillant")],
+        [module("thermostat"), module("other-thermostat")],
+        [module("other-thermostat"), module("thermostat")],
+    ],
+    ids=[
+        "no-modules",
+        "missing-id",
+        "empty-id",
+        "no-thermostat",
+        "two-thermostats",
+        "two-thermostats-reordered",
+    ],
+)
+async def test_operation_mode_without_one_thermostat_writes_nothing(modules):
+    """Raise a clear error instead of guessing the thermostat."""
+    coordinator = coordinator_for(TWO_HOMES)
+    coordinator.data.devices["device"].modules = modules
+
+    with pytest.raises(HomeAssistantError, match="exactly one thermostat"):
+        await VaillantWaterHeater(coordinator, "device").async_set_operation_mode(
+            OPERATION_HEATING
+        )
+
+    assert coordinator.data.client.mock_calls == []
+    coordinator.async_request_refresh.assert_not_awaited()
 
 
 async def test_ambiguous_target_is_reported_before_any_write():

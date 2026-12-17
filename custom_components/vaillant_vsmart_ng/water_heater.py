@@ -139,10 +139,22 @@ class VaillantWaterHeater(VaillantDeviceEntity, WaterHeaterEntity):
         if system_mode is None:
             return
 
+        # The API does not guarantee the order of modules: never take the first.
+        thermostat_ids = {
+            module.id
+            for module in self._device.modules
+            if getattr(module, "type", None) == "NAThermVaillant" and module.id
+        }
+        if len(thermostat_ids) != 1:
+            raise HomeAssistantError(
+                "Unable to set water heater operation mode: expected exactly one "
+                f"thermostat with an ID on this boiler, found {len(thermostat_ids)}"
+            )
+
         try:
             await self._client.async_set_system_mode(
                 self._device_id,
-                self._device.modules[0].id,
+                thermostat_ids.pop(),
                 system_mode,
             )
         except RequestUnauthorizedException:
