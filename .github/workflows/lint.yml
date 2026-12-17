@@ -1,0 +1,49 @@
+name: "Lint"
+
+on:
+  push:
+    branches: [hacs]
+  pull_request:
+    branches:
+      - "master"
+      - "dev"
+      - "hacs"
+
+permissions:
+  contents: read
+
+jobs:
+  ruff:
+    name: "Ruff"
+    runs-on: "ubuntu-latest"
+    steps:
+      - name: "Checkout the repository"
+        uses: "actions/checkout@v7"
+        with:
+          fetch-depth: 0
+
+      - name: Detect changes requiring code checks
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python3 .github/scripts/code_checks.py
+      - name: Test the code-check classifier
+        if: steps.changes.outputs.run != 'false'
+        run: python3 .github/scripts/test_code_checks.py
+      - name: "Set up Python"
+        if: steps.changes.outputs.run != 'false'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: requirements-lint.txt
+
+      - name: "Install requirements"
+        if: steps.changes.outputs.run != 'false'
+        run: python3 -m pip install -r requirements-lint.txt
+
+      - name: "Run"
+        if: steps.changes.outputs.run != 'false'
+        run: python3 -m ruff check .
