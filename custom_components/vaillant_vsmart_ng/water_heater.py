@@ -17,8 +17,6 @@ from vaillant_netatmo_api_ng import (
     ApiException,
     RequestUnauthorizedException,
     SystemMode,
-    TemperatureControlMode,
-    ThermMode,
 )
 
 from .const import (
@@ -131,24 +129,34 @@ class VaillantWaterHeater(VaillantDeviceEntity, WaterHeaterEntity):
         _LOGGER.debug(
             "Setting water heater operation mode to: %s", operation_mode)
 
+        # sethomedata is accepted but does not change the system mode that
+        # current_operation reads back, so set the system mode itself.
+        system_mode = {
+            OPERATION_STAND_BY: SystemMode.FROSTGUARD,
+            OPERATION_HOT_WATER_ONLY: SystemMode.SUMMER,
+            OPERATION_HEATING: SystemMode.WINTER,
+        }.get(operation_mode)
+        if system_mode is None:
+            return
+
+        # The API does not guarantee the order of modules: never take the first.
+        thermostat_ids = {
+            module.id
+            for module in self._device.modules
+            if getattr(module, "type", None) == "NAThermVaillant" and module.id
+        }
+        if len(thermostat_ids) != 1:
+            raise HomeAssistantError(
+                "Unable to set water heater operation mode: expected exactly one "
+                f"thermostat with an ID on this boiler, found {len(thermostat_ids)}"
+            )
+
         try:
-            if operation_mode == OPERATION_STAND_BY:
-                await self._client.async_set_home_data(
-                    self._home.id,
-                    TemperatureControlMode.HEATING,
-                    ThermMode.HG,
-                )
-            elif operation_mode == OPERATION_HOT_WATER_ONLY:
-                await self._client.async_set_home_data(
-                    self._home.id,
-                    TemperatureControlMode.COOLING,
-                )
-            elif operation_mode == OPERATION_HEATING:
-                await self._client.async_set_home_data(
-                    self._home.id,
-                    TemperatureControlMode.HEATING,
-                    ThermMode.SCHEDULE,
-                )
+            await self._client.async_set_system_mode(
+                self._device_id,
+                thermostat_ids.pop(),
+                system_mode,
+            )
         except RequestUnauthorizedException:
             raise
         except ApiException as ex:
