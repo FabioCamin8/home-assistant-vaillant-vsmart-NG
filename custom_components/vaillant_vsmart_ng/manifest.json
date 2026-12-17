@@ -13,7 +13,7 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/LEOSCHUMY/home-assistant-vaillant-vsmart-NG/issues",
   "requirements": [
-    "vaillant-netatmo-api-ng==0.4.0"
+    "vaillant-netatmo-api-ng==0.5.0"
   ],
   "version": "0.2.2"
 }
