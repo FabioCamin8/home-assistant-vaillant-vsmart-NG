@@ -129,11 +129,10 @@ network request or check the exact setting label; if it returns to 2.6, the
 app's own WebView is showing the default/optimistic value rather than a
 persisted read.
 
-The same dump exposed a redaction bug in the helper: some recent captures
-contained unredacted boiler serials, MAC-keyed `house_models` keys,
-room-module MACs, home/place coordinates, altitude and MongoDB `$oid` values.
-The redactor now removes these and the affected files have additionally
-redacted `*-clean.json` copies.
+The helper's redactor was extended to remove boiler serials, MAC-keyed
+`house_models` keys, room-module MACs, home/place coordinates, altitude and
+MongoDB `$oid` values. Raw dumps are ignored by git; review any local capture
+before sharing it.
 
 ## Option B — give a read-only OAuth token
 
