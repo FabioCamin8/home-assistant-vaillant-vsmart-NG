@@ -70,6 +70,10 @@ share the redacted JSON. It requests only `read_thermostat`, calls only read
 endpoints and stores no token. See
 [docs/MIGO_READONLY_VERIFICATION.md](docs/MIGO_READONLY_VERIFICATION.md).
 
+For collecting evidence from the iOS app (App Store bundle, app data or a
+network capture), see
+[docs/MIGO_IOS_EXTRACTION.md](docs/MIGO_IOS_EXTRACTION.md).
+
 See [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md) for the decompiled endpoint
 inventory, the settings field mapping and the verification status.
 
