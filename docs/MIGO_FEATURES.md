@@ -257,7 +257,8 @@ New/changed files:
 | `water_heater.py` | MiGo DHW setpoint read/write and quick-action operation modes; legacy vSMART paths retained |
 | `const.py` | Registers binary_sensor, button and conditional datetime platforms |
 | `translations/en.json`, `translations/it.json` | New entity names/states |
-| `tests/test_migo_features.py`, `tests/test_migo_client.py`, `tests/test_migo_entities.py`, `tests/test_migo_schedule.py` | Regression tests for conversions, request shapes, settings/status merges, quick-action writes, schedule resolution and entity/platform registration |
+| `scripts/migo_readonly_dump.py` | Redacted read-only account dump helper |
+| `tests/test_migo_features.py`, `tests/test_migo_client.py`, `tests/test_migo_entities.py`, `tests/test_migo_schedule.py`, `tests/test_readonly_dump.py` | Regression tests for conversions, request shapes, settings/status merges, quick-action writes, schedule resolution, entity/platform registration and the read-only dump |
 
 ### Read flow
 
@@ -301,7 +302,7 @@ Ran in this workspace:
 - `python -m py_compile` over the integration.
 - `ruff check custom_components/vaillant_vsmart_ng` — all checks passed.
 - `pytest` under Home Assistant 2025.12.5 (Python 3.13) for the new tests and
-  the maintainable existing tests — 151 passed. The new files alone are 42
+  the maintainable existing tests — 155 passed. The new files alone are 46
   tests; the additional entity/platform tests exercise Home Assistant
   `CoordinatorEntity` and platform registration without a real cloud account.
 - Four legacy test modules (`test_api.py`, `test_config_flow.py`,
@@ -346,3 +347,9 @@ still go to `/api/changeheatingcurve`. Its `reported_by_api` attribute is
 from the fallback. A live capture of `getconfigs` and
 `getreadonlydevicestate` (with IDs/credentials redacted) is the next step to
 confirm the field for that account.
+
+The redacted read-only workflow is implemented in
+`scripts/migo_readonly_dump.py` and documented in
+[MIGO_READONLY_VERIFICATION.md](MIGO_READONLY_VERIFICATION.md). It requests
+only `read_thermostat`, never calls a write endpoint and excludes the token
+from the generated file.

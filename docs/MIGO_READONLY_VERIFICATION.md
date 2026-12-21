@@ -1,0 +1,120 @@
+# Read-only MiGo verification
+
+To verify additional MiGo features without giving anyone write access to the
+real heating system, use one of the options below. The first one is the
+recommended one.
+
+## Option A — run the read-only dump locally (recommended)
+
+`scripts/migo_readonly_dump.py` obtains a password-grant token, requests only
+the `read_thermostat` scope, calls only read endpoints and writes a JSON file
+with identifiers, names, emails, locations and secrets replaced by stable
+anonymous tokens. It does not store the token or credentials.
+
+```bash
+export MIGO_CLIENT_ID='...'
+export MIGO_CLIENT_SECRET='...'
+export MIGO_USERNAME='...'
+export MIGO_PASSWORD='...'
+export MIGO_USER_PREFIX='sdbg'
+export MIGO_APP_VERSION='2.4.5.0'
+python scripts/migo_readonly_dump.py --out migo-readonly-dump.json
+```
+
+The script reads:
+
+- `api/homesdata`
+- `syncapi/v1/getconfigs`
+- `syncapi/v1/getreadonlydevicestate`
+- `syncapi/v1/homestatus`
+- `api/gethomeusers`
+- `api/getmeasure` (energy/boiler-runtime types, last day by default)
+
+It never calls a write endpoint. The generated file can be reviewed before it
+is shared. Even the token is excluded from the file; only its reported scope
+and expiry metadata are included.
+
+This dump is enough to verify:
+
+- whether an account returns `heating_curve_slope`,
+  `simple_heating_algo_deadband`, `pid_algo_period`, `therm_heating_algorithm`,
+  `therm_heating_type`, `dhw_always_on`, `dhw_control`, `therm_mode`,
+  `temperature_control_mode` and the other fields used by this fork;
+- which diagnostic fields (`boiler_error`, `ebus_error`, `water_pressure`,
+  `wifi_strength`, `rf_strength`, `firmware_revision`, `behavior`, humidity,
+  reachability) the account/device actually exposes;
+- the schedule/timetable/event-schedule structure (`schedules`,
+  `linked_schedules`, zones, `dhw_enabled`);
+- the module/room topology and measurement response shapes;
+- the fields available in `gethomeusers` (roles, but not the actual emails).
+
+## Option B — give a read-only OAuth token
+
+The Netatmo scope list used by the MiGo app includes:
+
+```text
+read_thermostat
+write_thermostat
+```
+
+The token request can ask for `scope=read_thermostat` only. The script above
+does exactly that and warns if the token response reports
+`write_thermostat`. A token must be treated as a password-equivalent secret:
+store it outside the repository, do not paste it into chat, and delete it
+when the verification is finished.
+
+Whether the MiGo OAuth client honours a reduced password-grant scope is
+account-dependent and has not been verified here. If the token response does
+not report a scope, do not assume that a reduced scope was granted. In that
+case use Option A or Option C.
+
+If the OAuth client rejects `read_thermostat`, the local dump can be run with
+`--scope all_scopes`; the script still calls only read endpoints and never
+writes the token to disk or to the dump. Do not share that token.
+
+Note: **sharing a MiGo home is not a read-only mechanism.** The app's own
+string for a home guest is “Permanent and full access to all products in the
+home”. A second account invited to the home can still control it. Do not use
+home sharing when you need strictly read-only access.
+
+## Option C — enforce read-only at the network layer
+
+If the token may carry write scope, put a local proxy in front of
+`https://app.netatmo.net` that allows only read paths:
+
+```text
+api/homesdata
+api/getmeasure
+api/gethomeusers
+syncapi/v1/getconfigs
+syncapi/v1/getreadonlydevicestate
+syncapi/v1/homestatus
+```
+
+Block every other method/path (including `sethomedata`, `setstate`,
+`setconfigs`, `changeheatingcurve`, `switchhomeschedule`, etc.). Authenticate
+with the token/credentials only through that proxy. This gives a hard
+network-level guarantee even if the OAuth token itself is broader.
+
+## Verifying writes without giving write access
+
+A strictly read-only dump cannot prove that a command payload is accepted or
+that the cloud echoes the new value. The safe workflow is:
+
+1. Run the read-only dump before the change.
+2. Change one setting in the MiGo app (or in a test home).
+3. Run the read-only dump again.
+4. Compare the two JSON files.
+
+This verifies the command's effect through the read paths while the agent
+never receives write access. For actual write-payload verification, a
+separate test home with explicit write authorization is the right boundary;
+do not grant write access to the real installation just for testing.
+
+## What is deliberately not sent
+
+The dump replaces IDs, names, emails, GPS/location fields, serials, MACs and
+secrets. It also excludes the access/refresh tokens. The output still contains
+non-identifying operational values (for example `heating_curve_slope`,
+`boiler_error`, temperatures, schedule timetables) because those are the
+values needed to verify the integration.

@@ -64,6 +64,12 @@ The major remaining app gap is schedule editing (create/modify/delete/rename)
 and account/room/installer/data management. The full per-feature gap table is
 in [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md).
 
+For live validation without giving write access, run
+[scripts/migo_readonly_dump.py](scripts/migo_readonly_dump.py) locally and
+share the redacted JSON. It requests only `read_thermostat`, calls only read
+endpoints and stores no token. See
+[docs/MIGO_READONLY_VERIFICATION.md](docs/MIGO_READONLY_VERIFICATION.md).
+
 See [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md) for the decompiled endpoint
 inventory, the settings field mapping and the verification status.
 
