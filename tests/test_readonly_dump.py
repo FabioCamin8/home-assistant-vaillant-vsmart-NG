@@ -79,6 +79,57 @@ def test_find_measure_pairs_uses_gateway_thermostat_ids():
     assert module.find_measure_pairs(homes_data) == [("gw", "th")]
 
 
+def test_redactor_hides_house_model_keys_and_hardware_ids():
+    """MAC-keyed models, module history and serials are not left in the dump."""
+
+    redactor = module.Redactor()
+    result = redactor.redact(
+        {
+            "module_history": ["mac-id"],
+            "boiler_oem_serial": "serial-number",
+            "house_models": {
+                "gateway-mac": {"pid_algo": {"period": 18}}
+            },
+            "applications": [{"application": {"$oid": "object-id"}}],
+            "place": {"location": [1.2, 3.4], "country_name": "Italy"},
+        }
+    )
+
+    assert result["module_history"] == ["id_1"]
+    assert result["boiler_oem_serial"] == "[redacted]"
+    assert result["house_models"] == {
+        "id_2": {"pid_algo": {"period": 18}}
+    }
+    assert result["applications"][0]["application"]["$oid"] == "id_3"
+    assert result["place"] == {
+        "location": "[redacted]",
+        "country_name": "[redacted]",
+    }
+
+
+def test_redactor_handles_module_id_lists_without_corrupting_modules():
+    """Room module lists are IDs; homesdata module lists are objects."""
+
+    redactor = module.Redactor()
+    result = redactor.redact(
+        {
+            "rooms": [
+                {
+                    "modules": ["mac-a"],
+                    "module_ids": ["mac-b"],
+                    "therm_relay": "mac-c",
+                }
+            ],
+            "modules": [{"id": "module-a", "name": "Boiler"}],
+        }
+    )
+
+    assert result["rooms"][0]["modules"] == ["id_1"]
+    assert result["rooms"][0]["module_ids"] == ["id_2"]
+    assert result["rooms"][0]["therm_relay"] == "id_3"
+    assert result["modules"] == [{"id": "id_4", "name": "name_1"}]
+
+
 def test_script_contains_no_write_endpoint():
     """The helper must remain read-only at the source level."""
 

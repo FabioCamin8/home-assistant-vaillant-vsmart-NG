@@ -43,6 +43,10 @@ ID_KEYS = {
     "modules_bridged",
     "boiler_id",
     "parent_id",
+    "module_history",
+    "$oid",
+    "modules",
+    "therm_relay",
 }
 NAME_KEYS = {
     "name",
@@ -74,6 +78,9 @@ LOCATION_KEYS = {
     "street",
     "zip",
     "country",
+    "country_name",
+    "continent",
+    "timezone",
     "address",
 }
 SECRET_KEYS = TOKEN_FIELDS | {
@@ -81,6 +88,7 @@ SECRET_KEYS = TOKEN_FIELDS | {
     "password",
     "secret",
     "oem_serial",
+    "boiler_oem_serial",
     "serial",
     "serial_number",
     "mac",
@@ -134,7 +142,17 @@ class Redactor:
                 if item_key in SECRET_KEYS:
                     result[item_key] = "[redacted]"
                 elif item_key in ID_KEYS or item_key.endswith("_id"):
-                    result[item_key] = self._id_value(item_value, item_key)
+                    result[item_key] = (
+                        self.redact(item_value, item_key)
+                        if isinstance(item_value, dict)
+                        or (
+                            isinstance(item_value, list)
+                            and any(
+                                isinstance(item, dict) for item in item_value
+                            )
+                        )
+                        else self._id_value(item_value, item_key)
+                    )
                 elif item_key in NAME_KEYS:
                     result[item_key] = (
                         self._token("name", item_value)
@@ -150,9 +168,16 @@ class Redactor:
                 elif item_key in LOCATION_KEYS:
                     result[item_key] = (
                         self.redact(item_value, item_key)
-                        if isinstance(item_value, (dict, list))
+                        if item_key == "place" and isinstance(item_value, dict)
                         else "[redacted]"
                     )
+                elif item_key == "house_models" and isinstance(item_value, dict):
+                    result[item_key] = {
+                        self._token("id", model_id): self.redact(
+                            model_data, item_key
+                        )
+                        for model_id, model_data in item_value.items()
+                    }
                 elif item_key == "capabilities" and isinstance(item_value, list):
                     result[item_key] = [
                         {

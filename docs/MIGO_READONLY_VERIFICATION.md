@@ -94,6 +94,46 @@ first redaction accidentally hid. If the fields remain absent with
 `--scope all_scopes` (still read endpoints only) and with a distinctive
 heating-curve value set in the app so the value can be searched for.
 
+## Second dump (read_thermostat and all_scopes)
+
+The follow-up dumps confirmed that the two scopes return the same data for
+this account:
+
+- neither contains `heating_curve_slope`, `therm_heating_algorithm`,
+  `simple_heating_algo_deadband`, `pid_algo_period` or `therm_heating_type`;
+- the `getconfigs` `device_types`/`module_ids` probes still return only the
+  gateway DHW fields;
+- the comprehensive `getreadonlydevicestate` probe with both `station_id`
+  and `home_id` still returns `modules: []`;
+- the legacy and app-host `getthermostatsdata` responses expose a
+  `house_models` object for the gateway.
+
+The `house_models` object is useful but is not the manual configuration:
+
+- `house_models.<gateway>.pid_algo.period` was `18` (3 minutes with the
+  app's PID code table);
+- `house_models.<gateway>.hc_gefs.slope` was `8` (0.8 in the app's ×10
+  convention);
+- `house_models.<gateway>.gefs` contains the learned GEFS parameters;
+- `simple_algo` was absent.
+
+The newly reported manual heating curve was 0.5, which would be `5` in the
+`changeheatingcurve` convention. Neither `5` nor `0.5` appears in any read
+response. `hc_gefs.slope = 8` is therefore an effective/learned model value,
+not evidence of the manual 0.5 setting. The manual value still needs a
+different read source, or must be treated as write-only for this account.
+
+To distinguish the two cases, close and reopen the MiGo app completely and
+check whether the heating curve still shows 0.5. If it does, capture the
+network request or check the exact setting label; if it returns to 2.6, the
+app's own WebView is showing the default/optimistic value rather than a
+persisted read.
+
+The same dump exposed a redaction bug in the helper: some recent captures
+contained unredacted boiler serials, MAC-keyed `house_models` keys,
+room-module MACs and MongoDB `$oid` values. The redactor now removes these
+and the affected files have additionally redacted `*-clean.json` copies.
+
 ## Option B — give a read-only OAuth token
 
 The Netatmo scope list used by the MiGo app includes:

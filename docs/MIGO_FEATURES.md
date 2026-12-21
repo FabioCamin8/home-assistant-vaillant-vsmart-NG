@@ -302,7 +302,7 @@ Ran in this workspace:
 - `python -m py_compile` over the integration.
 - `ruff check custom_components/vaillant_vsmart_ng` — all checks passed.
 - `pytest` under Home Assistant 2025.12.5 (Python 3.13) for the new tests and
-  the maintainable existing tests — 156 passed. The new files alone are 47
+  the maintainable existing tests — 158 passed. The new files alone are 49
   tests; the additional entity/platform tests exercise Home Assistant
   `CoordinatorEntity` and platform registration without a real cloud account.
 - Four legacy test modules (`test_api.py`, `test_config_flow.py`,
@@ -312,12 +312,11 @@ Ran in this workspace:
 
 Not verified:
 
-- No live MiGo account or boiler was available. Authentication, endpoint
-  availability and the exact account-specific field names for
-  `heating_curve_slope` were not tested against the cloud.
+- A live MiGo account was read through the redacted dump; no write action was
+  performed against the boiler during verification.
 - The `syncapi/v1/getreadonlydevicestate` and `getconfigs` reads try POST JSON
-  first and fall back to GET only on HTTP 405. The web app uses GET; both
-  methods were not confirmed live against this account.
+  first and fall back to GET only on HTTP 405. Read-only POST and GET probes
+  were exercised; write paths remain unverified.
 - MiGo quick-action writes (`sethomedata` therm_mode/temperature_control_mode
   and `setstate` room modes) use the shapes documented by the settings web
   app and the `ha-migo-netatmo` reference, but were not exercised against a
@@ -339,13 +338,23 @@ Not verified:
   instance; the entity tests construct the coordinator and platforms
   directly with a real Home Assistant test instance.
 
-The first real read-only dump (redacted, SDBG/NAEbusSdbg) has now been
-reviewed: `getconfigs` returned only DHW fields, `getreadonlydevicestate`
-returned `modules: []`, and none of `heating_curve_slope`,
-`therm_heating_algorithm`, `simple_heating_algo_deadband`,
-`pid_algo_period` or `therm_heating_type` appeared in any read response.
-The heating settings entities therefore show the WebView defaults until a
-different read source or request parameter is found. See
+The real read-only dumps (redacted, SDBG/NAEbusSdbg) have now been reviewed
+with both `read_thermostat` and `all_scopes`: `getconfigs` returned only DHW
+fields, `getreadonlydevicestate` returned `modules: []`, and none of
+`heating_curve_slope`, `therm_heating_algorithm`,
+`simple_heating_algo_deadband`, `pid_algo_period` or
+`therm_heating_type` appeared in any read response. The heating settings
+entities therefore show the WebView defaults until a different read source
+or request parameter is found.
+
+`getthermostatsdata` does expose `house_models`: in this account
+`pid_algo.period` was 18 (3 minutes in the app code table) and
+`hc_gefs.slope` was 8 (0.8 in the app convention). A manually configured
+heating curve of 0.5 would be 5 in the write convention, so the 0.8 value is
+an effective/learned model value, not confirmation of the manual setting. A
+read-only mapping for `pid_algo.period` (and `simple_algo.high_deadband`
+when present) is a candidate fallback, but the manual curve value still
+needs a different read source. See
 [MIGO_READONLY_VERIFICATION.md](MIGO_READONLY_VERIFICATION.md).
 
 If the cloud does not return `heating_curve_slope` for an account, the
@@ -353,9 +362,9 @@ heating-curve entity mirrors the settings web app: it shows the app's
 default 2.6 when settings were loaded but the field is absent, and writes
 still go to `/api/changeheatingcurve`. Its `reported_by_api` attribute is
 `false` in that case, so a dashboard can distinguish the real cloud value
-from the fallback. A live capture of `getconfigs` and
-`getreadonlydevicestate` (with IDs/credentials redacted) is the next step to
-confirm the field for that account.
+from the fallback. The next step is to confirm whether the manual value in
+the MiGo app survives a full app restart or is only an optimistic WebView
+value.
 
 The redacted read-only workflow is implemented in
 `scripts/migo_readonly_dump.py` and documented in
