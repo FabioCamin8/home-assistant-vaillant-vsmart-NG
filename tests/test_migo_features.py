@@ -90,6 +90,53 @@ def test_extract_room_heating_power():
     assert module.extract_room_heating_power({"status": "error"}) == {}
 
 
+def test_extract_room_and_module_statuses():
+    """Raw rooms and modules are available for humidity and diagnostics."""
+
+    response = status_response(
+        {"id": "r1", "humidity": 55, "reachable": True},
+        {"id": "r2", "humidity": "bad"},
+    )
+    response["body"]["home"]["modules"] = [
+        {"id": "gateway", "boiler_error": ["maintenance"], "ebus_error": True},
+        {"id": "gateway", "boiler_error": []},
+    ]
+    assert module.extract_room_statuses(response, "h1") == {
+        "r1": {"id": "r1", "humidity": 55, "reachable": True},
+        "r2": {"id": "r2", "humidity": "bad"},
+    }
+    assert module.extract_module_statuses(response, "h1") == {
+        "gateway": {"id": "gateway", "boiler_error": []}
+    }
+    assert module.extract_room_statuses(response, "other") == {}
+
+
+def test_boiler_mode_derivation():
+    """MiGo quick-action mode is derived from home and room modes."""
+
+    assert module.derive_boiler_mode("schedule", ["home"]) == "normal"
+    assert module.derive_boiler_mode("schedule", ["hg"]) == "dhw_only"
+    assert module.derive_boiler_mode("hg", ["home"]) == "frost_guard"
+    assert module.derive_boiler_mode("away", ["hg"]) == "dhw_only"
+
+
+def test_home_mode_helpers():
+    """Away state and return time come from homesdata fields."""
+
+    assert module.read_therm_mode({"therm_mode": "away"}) == "away"
+    assert module.read_away_mode({"therm_mode": "away"}) is True
+    assert module.read_away_mode({"therm_mode": "schedule"}) is False
+    assert module.read_away_until(
+        {"therm_mode": "away", "therm_mode_endtime": 1234}
+    ) == 1234
+    assert module.read_away_until(
+        {"therm_mode": "schedule", "therm_mode_endtime": 1234}
+    ) is None
+    assert module.read_away_until(
+        {"therm_mode": "away", "therm_mode_endtime": 0}
+    ) is None
+
+
 def home(home_id, *rooms):
     """Build a minimal Home fixture."""
 

@@ -75,6 +75,16 @@
                     "water_tank": "Bollitore",
                     "instantaneous": "Istantanea"
                 }
+            },
+            "active_schedule": {
+                "name": "Programma di riscaldamento attivo"
+            },
+            "relay_polarity": {
+                "name": "Polarità relè",
+                "state": {
+                    "normal": "Normale",
+                    "inverted": "Invertita"
+                }
             }
         },
         "button": {
@@ -103,6 +113,70 @@
             },
             "heating_power_request": {
                 "name": "Richiesta di potenza di riscaldamento"
+            },
+            "room_temperature": {
+                "name": "Temperatura ambiente"
+            },
+            "room_humidity": {
+                "name": "Umidità ambiente"
+            },
+            "boiler_mode": {
+                "name": "Modalità caldaia",
+                "state": {
+                    "normal": "Normale",
+                    "dhw_only": "Solo acqua calda",
+                    "frost_guard": "Antigelo"
+                }
+            },
+            "water_pressure": {
+                "name": "Pressione acqua"
+            },
+            "wifi_strength": {
+                "name": "Segnale WiFi"
+            },
+            "rf_strength": {
+                "name": "Segnale RF"
+            },
+            "gateway_firmware": {
+                "name": "Firmware gateway"
+            },
+            "thermostat_firmware": {
+                "name": "Firmware termostato"
+            },
+            "battery_state": {
+                "name": "Stato batteria"
+            }
+        },
+        "binary_sensor": {
+            "boiler_error": {
+                "name": "Errore caldaia"
+            },
+            "ebus_error": {
+                "name": "Errore eBus"
+            },
+            "maintenance": {
+                "name": "Manutenzione necessaria"
+            },
+            "water_pressure_low": {
+                "name": "Pressione acqua bassa"
+            },
+            "internal_error": {
+                "name": "Errore interno caldaia"
+            },
+            "away_mode": {
+                "name": "Modalità assente"
+            },
+            "dhw_schedule": {
+                "name": "ACS programmata"
+            },
+            "boiler_status": {
+                "name": "Stato caldaia"
+            },
+            "reachable": {
+                "name": "Raggiungibile"
+            },
+            "gateway_reachable": {
+                "name": "Gateway raggiungibile"
             }
         },
         "switch": {
@@ -114,6 +188,14 @@
             },
             "dhw_always_on": {
                 "name": "ACS sempre attiva"
+            },
+            "away_mode": {
+                "name": "Modalità assente"
+            }
+        },
+        "datetime": {
+            "away_until": {
+                "name": "Assente fino a"
             }
         },
         "water_heater": {

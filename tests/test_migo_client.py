@@ -312,3 +312,106 @@ async def test_homestatus_extracts_heating_power_request():
 
     assert snapshot.rooms["room"].measured_temperature == 20.5
     assert power == {"room": 37.0}
+
+
+async def test_homestatus_details_include_raw_rooms_and_modules():
+    """One homestatus request feeds climate and diagnostics entities."""
+
+    client = FakeClient(
+        {
+            "syncapi/v1/homestatus": {
+                "status": "ok",
+                "body": {
+                    "home": {
+                        "id": "home",
+                        "rooms": [
+                            {
+                                "id": "room",
+                                "therm_measured_temperature": 20.5,
+                                "therm_setpoint_temperature": 21.0,
+                                "therm_setpoint_mode": "manual",
+                                "heating_power_request": 37,
+                                "humidity": 55,
+                                "reachable": True,
+                            }
+                        ],
+                        "modules": [
+                            {
+                                "id": "gateway",
+                                "boiler_error": ["maintenance"],
+                                "ebus_error": False,
+                            }
+                        ],
+                    }
+                },
+            }
+        }
+    )
+    try:
+        snapshot, power, rooms, modules = (
+            await client.async_get_home_status_details("home")
+        )
+    finally:
+        await _close(client)
+
+    assert snapshot.rooms["room"].setpoint_mode == "manual"
+    assert power == {"room": 37.0}
+    assert rooms["room"]["humidity"] == 55
+    assert modules["gateway"]["boiler_error"] == ["maintenance"]
+
+
+async def test_quick_action_payloads():
+    """Home/room quick-action writes match the MiGo app payloads."""
+
+    client = FakeClient()
+    try:
+        await client.async_set_home_therm_mode("home", "away", 1234)
+        await client.async_set_temperature_control_mode("home", "cooling")
+        await client.async_set_room_state(
+            "home", "room", "manual", 21.5, 1234
+        )
+        await client.async_switch_home_schedule("home", "schedule")
+    finally:
+        await _close(client)
+
+    assert client.calls == [
+        (
+            "api/sethomedata",
+            None,
+            {
+                "home": {
+                    "id": "home",
+                    "temperature_control_mode": "heating",
+                    "therm_mode": "away",
+                    "therm_mode_endtime": 1234,
+                }
+            },
+        ),
+        (
+            "api/sethomedata",
+            None,
+            {"home": {"id": "home", "temperature_control_mode": "cooling"}},
+        ),
+        (
+            "syncapi/v1/setstate",
+            None,
+            {
+                "home": {
+                    "id": "home",
+                    "rooms": [
+                        {
+                            "id": "room",
+                            "therm_setpoint_mode": "manual",
+                            "therm_setpoint_temperature": 21.5,
+                            "therm_setpoint_end_time": 1234,
+                        }
+                    ],
+                }
+            },
+        ),
+        (
+            "api/switchhomeschedule",
+            None,
+            {"home_id": "home", "schedule_id": "schedule"},
+        ),
+    ]

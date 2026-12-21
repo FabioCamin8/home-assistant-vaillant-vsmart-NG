@@ -21,7 +21,9 @@ from .migo_features import (
     DHW_CONTROL_OPTIONS,
     HEATING_ALGORITHM_OPTIONS,
     HEATING_TYPE_OPTIONS,
+    extract_module_statuses,
     extract_room_heating_power,
+    extract_room_statuses,
     heating_curve_to_api,
     hysteresis_to_api,
     pid_period_api_from_minutes,
@@ -37,6 +39,9 @@ _SET_HEATING_SYSTEM_PATH = "api/setheatingsystem"
 _CHANGE_HEATING_ALGO_PATH = "api/changeheatingalgo"
 _CHANGE_PID_PERIOD_PATH = "api/changepidperiod"
 _SET_ROOM_MEASURE_OFFSET_PATH = "api/setroommeasureoffset"
+_CHANGE_DEVICE_BEHAVIOR_PATH = "api/changedevicebehavior"
+_SET_STATE_PATH = "syncapi/v1/setstate"
+_SWITCH_HOME_SCHEDULE_PATH = "api/switchhomeschedule"
 
 # Mirrors the upstream ThermostatClient's homesdata payload. The app identifier
 # is deliberately left unchanged so existing vSMART/MiGo authentication keeps
@@ -133,9 +138,91 @@ class MigoThermostatClient(ThermostatClient):
         value only, not a historical measurement.
         """
 
+        snapshot, power, _, _ = await self.async_get_home_status_details(home_id)
+        return snapshot, power
+
+    async def async_get_home_status_details(
+        self, home_id: str
+    ) -> tuple[
+        HomeStatus,
+        dict[str, float],
+        dict[str, dict[str, Any]],
+        dict[str, dict[str, Any]],
+    ]:
+        """Fetch homestatus once and return validated and raw status records.
+
+        Returns the upstream HomeStatus plus per-room heating power, raw room
+        records (humidity, reachability, ...) and raw module records
+        (boiler_error, ebus_error, wifi_strength, water_pressure, ...).
+        """
+
         response = await self._async_get_home_status_response(home_id)
         snapshot = parse_home_status_snapshot(response, home_id)
-        return snapshot, extract_room_heating_power(response, home_id)
+        return (
+            snapshot,
+            extract_room_heating_power(response, home_id),
+            extract_room_statuses(response, home_id),
+            extract_module_statuses(response, home_id),
+        )
+
+    async def async_set_home_therm_mode(
+        self,
+        home_id: str,
+        mode: str,
+        endtime: int | None = None,
+    ) -> None:
+        """Set the home therm_mode and reset temperature_control_mode to heating."""
+
+        data = {
+            "home": {
+                "id": home_id,
+                "temperature_control_mode": "heating",
+                "therm_mode": mode,
+                "therm_mode_endtime": endtime,
+            }
+        }
+        await self._post_checked(_SET_HOME_DATA_PATH, data)
+
+    async def async_set_temperature_control_mode(
+        self, home_id: str, mode: str
+    ) -> None:
+        """Set the home temperature_control_mode without touching therm_mode."""
+
+        data = {"home": {"id": home_id, "temperature_control_mode": mode}}
+        await self._post_checked(_SET_HOME_DATA_PATH, data)
+
+    async def async_set_room_state(
+        self,
+        home_id: str,
+        room_id: str,
+        mode: str,
+        temperature: float | None = None,
+        end_time: int | None = None,
+    ) -> None:
+        """Set a room's raw setpoint mode (home/manual/hg/max/off).
+
+        The upstream ThermSetpointMode enum only covers home and manual; the
+        MiGo quick actions also use the room-level "hg" mode.
+        """
+
+        room: dict[str, Any] = {
+            "id": room_id,
+            "therm_setpoint_mode": mode,
+        }
+        if temperature is not None:
+            room["therm_setpoint_temperature"] = temperature
+        if end_time is not None:
+            room["therm_setpoint_end_time"] = end_time
+        data = {"home": {"id": home_id, "rooms": [room]}}
+        await self._post_checked(_SET_STATE_PATH, data)
+
+    async def async_switch_home_schedule(
+        self, home_id: str, schedule_id: str
+    ) -> None:
+        """Switch the active MiGo schedule for a home."""
+
+        data = {"home_id": home_id, "schedule_id": schedule_id}
+        await self._post_checked(_SWITCH_HOME_SCHEDULE_PATH, data)
 
     async def async_set_heating_curve(self, device_id: str, slope: float) -> None:
         """Set the heating curve (UI 0.0-5.0, API 0-50)."""
@@ -259,6 +346,17 @@ class MigoThermostatClient(ThermostatClient):
             }
         ]
         await self._post_checked(_SET_ROOM_MEASURE_OFFSET_PATH, data)
+
+    async def async_set_relay_polarity(
+        self, device_id: str, inverted: bool
+    ) -> None:
+        """Set the relay polarity (the app's "Polarity" device behaviour)."""
+
+        data = {
+            "device_id": device_id,
+            "relay_inv_en": "1" if inverted else "0",
+        }
+        await self._post_checked(_CHANGE_DEVICE_BEHAVIOR_PATH, data)
 
     async def _post_checked(self, path: str, data: Any) -> None:
         """POST JSON and turn logical API errors into NonOkResponseException."""

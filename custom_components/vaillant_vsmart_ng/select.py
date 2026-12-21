@@ -14,9 +14,11 @@ from vaillant_netatmo_api_ng import ApiException, RequestUnauthorizedException
 from .const import DOMAIN
 from .entity import (
     VaillantCoordinator,
+    VaillantModuleSettingsEntity,
     VaillantProgramEntity,
     VaillantSettingsEntity,
 )
+from .home_targeting import target_home
 from .migo_features import (
     DHW_CONTROL_OPTIONS,
     HEATING_ALGORITHM_OPTIONS,
@@ -53,6 +55,38 @@ async def async_setup_entry(
             VaillantDhwControlSelect(coordinator, device.id)
             for device in coordinator.data.devices.values()
         )
+        for device in coordinator.data.devices.values():
+            home = target_home(
+                coordinator.data.homes.values(),
+                [module.id for module in device.modules],
+            )
+            if home is None:
+                continue
+            schedules = coordinator.data.home_settings.get(home.id, {}).get(
+                "schedules", []
+            )
+            if any(
+                isinstance(schedule, dict) and schedule.get("type") == "therm"
+                for schedule in schedules
+            ):
+                new_devices.append(
+                    VaillantActiveScheduleSelect(coordinator, device.id)
+                )
+        for device in coordinator.data.devices.values():
+            for module in device.modules:
+                if getattr(module, "type", None) != "NAThermVaillant":
+                    continue
+                if isinstance(
+                    coordinator.data.module_configs.get(module.id, {}).get(
+                        "behavior"
+                    ),
+                    int,
+                ):
+                    new_devices.append(
+                        VaillantRelayPolaritySelect(
+                            coordinator, device.id, module.id
+                        )
+                    )
     async_add_devices(new_devices)
 
 
@@ -249,5 +283,126 @@ class VaillantDhwControlSelect(VaillantSettingsEntity, SelectEntity):
         except ApiException as ex:
             _LOGGER.exception("Unable to update DHW storage mode: %s", ex)
             raise HomeAssistantError("Unable to update DHW storage mode") from ex
+
+        await self.coordinator.async_request_refresh()
+
+
+class VaillantActiveScheduleSelect(VaillantSettingsEntity, SelectEntity):
+    """MiGo active heating schedule (homesdata schedules[])."""
+
+    _settings_unique_id_suffix = "active_schedule"
+
+    @property
+    def translation_key(self) -> str:
+        """Return the translation key."""
+
+        return "active_schedule"
+
+    @property
+    def _heating_schedules(self) -> list[dict]:
+        """Return the home's therm-type schedules."""
+
+        return [
+            schedule
+            for schedule in self._home_settings.get("schedules", [])
+            if isinstance(schedule, dict) and schedule.get("type") == "therm"
+        ]
+
+    @staticmethod
+    def _schedule_name(schedule: dict) -> str:
+        """Return a display name for a schedule."""
+
+        return str(schedule.get("name") or f"Schedule {schedule.get('id')}")
+
+    @property
+    def options(self) -> list[str]:
+        """Return the available heating schedule names."""
+
+        return [self._schedule_name(schedule) for schedule in self._heating_schedules]
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the selected heating schedule name."""
+
+        for schedule in self._heating_schedules:
+            if schedule.get("selected"):
+                return self._schedule_name(schedule)
+        return None
+
+    async def async_select_option(self, option: str) -> None:
+        """Activate a different heating schedule."""
+
+        schedule_id = next(
+            (
+                schedule.get("id")
+                for schedule in self._heating_schedules
+                if self._schedule_name(schedule) == option
+            ),
+            None,
+        )
+        if not schedule_id:
+            raise HomeAssistantError(f"Schedule not found: {option}")
+
+        try:
+            await self._client.async_switch_home_schedule(
+                self._home.id, schedule_id
+            )
+        except RequestUnauthorizedException:
+            raise
+        except ApiException as ex:
+            _LOGGER.exception("Unable to switch schedule: %s", ex)
+            raise HomeAssistantError("Unable to switch schedule") from ex
+
+        await self.coordinator.async_request_refresh()
+
+
+class VaillantRelayPolaritySelect(
+    VaillantModuleSettingsEntity, SelectEntity
+):
+    """MiGo thermostat relay polarity (normal or inverted)."""
+
+    _settings_unique_id_suffix = "relay_polarity"
+
+    @property
+    def translation_key(self) -> str:
+        """Return the translation key."""
+
+        return "relay_polarity"
+
+    @property
+    def entity_category(self) -> EntityCategory:
+        """Return the entity category."""
+
+        return EntityCategory.CONFIG
+
+    @property
+    def options(self) -> list[str]:
+        """Return the possible polarities."""
+
+        return ["normal", "inverted"]
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the configured polarity."""
+
+        behavior = self._module_config.get("behavior")
+        if not isinstance(behavior, int) or isinstance(behavior, bool):
+            return None
+        return "inverted" if behavior & 64 else "normal"
+
+    async def async_select_option(self, option: str) -> None:
+        """Change the relay polarity."""
+
+        if option not in ("normal", "inverted"):
+            raise ValueError(f"Unsupported polarity: {option}")
+        try:
+            await self._client.async_set_relay_polarity(
+                self._module_id, option == "inverted"
+            )
+        except RequestUnauthorizedException:
+            raise
+        except ApiException as ex:
+            _LOGGER.exception("Unable to update relay polarity: %s", ex)
+            raise HomeAssistantError("Unable to update relay polarity") from ex
 
         await self.coordinator.async_request_refresh()

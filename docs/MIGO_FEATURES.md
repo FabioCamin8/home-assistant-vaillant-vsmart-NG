@@ -203,10 +203,35 @@ The native app also contains:
 - Data management: CSV export of measurements, forecast/measure queries,
   removal/transfer of measurements.
 
-Not all of these are exposed by the current upstream integration. This fork
-adds the Vaillant settings that were missing and the live power-request
-sensor; schedules, room management and data export remain read-only or
-outside the scope of this change.
+## Coverage after this fork
+
+The following table is the current app-to-Home-Assistant gap analysis. "Covered"
+means there is a native entity in this fork; it does not mean the endpoint was
+verified against a live account.
+
+| Area | MiGo app capability | Home Assistant after this fork |
+| --- | --- | --- |
+| Heating settings | Heating curve, heating type, algorithm, hysteresis, PID period, anticipation, default manual duration, room offset, DHW setpoint/always-on/storage, curve reset | Covered (number/select/switch/button) |
+| Quick actions | Normal, Away, DHW only, Frost guard, Boost | Covered (climate presets; Away switch; water-heater operation modes; Boost = 30 °C for 60 min) |
+| Away return time | Away until a date/time | Covered (`datetime` entity when the HA version has the platform) |
+| Schedule selection | Select the active heating schedule | Covered by the MiGo schedule select (the upstream schedule switches remain) |
+| Schedule editing | Create/modify/delete/rename heating and DHW schedules | **Not implemented** as entities; the app remains the editor. Current scheduled DHW state is exposed as a binary sensor |
+| Diagnostics | Boiler error, eBus error, maintenance, low water pressure, internal error, boiler status, gateway/thermostat reachability, boiler quick-action mode | Covered (binary sensors/sensor) |
+| Room/diagnostic values | Room temperature, room humidity, outdoor temperature, water pressure, battery percent/state, WiFi/RF signal, firmware | Covered (sensors) |
+| Measurements | Gas/electric heating and hot-water energy, boiler runtime, heating power request | Covered (existing sensors + live `heating_power_request` sensor) |
+| Device behaviour | Relay polarity (normal/inverted) | Covered when the module reports the `behavior` bit |
+| Home/room/device management | Add/remove/rename rooms, rename home/device, assign modules to rooms | **Not implemented** |
+| Account/users | Users, sharing, admin access code | **Not implemented** |
+| Installer/installation | Pairing, Wi-Fi setup, installer contact service | **Not implemented** (not entity-friendly; pairing is BLE/Wi-Fi workflow) |
+| Thermoregulation v1 | Heating-controller/RHC configuration, min on/off time | **Not implemented**; device-dependent and not captured live |
+| Data management | CSV export, remove/transfer measurements, forecast/comparison charts | **Not implemented** |
+| Home profile/energy advice | Questionnaire/home profile used for advice | **Not implemented** |
+
+The remaining rows are not blockages for the heating-curve fix. They are
+management, account, installer, or schedule-editor capabilities. Schedule
+writes and room/user management are intentionally left out until they can be
+validated against a live account because a wrong payload can corrupt schedules
+or device placement.
 
 ## Fork additions
 
@@ -215,30 +240,42 @@ New/changed files:
 | File | Change |
 | --- | --- |
 | `migo_features.py` | Pure conversions, field readers and room-value mapping |
-| `migo_client.py` | `MigoThermostatClient` with settings and raw-status methods |
-| `entity.py` | Fetches and merges `getconfigs` + `getreadonlydevicestate`; stores home/room settings; adds the settings entity base class |
+| `migo_schedule.py` | Event/DHW schedule timetable resolution helpers |
+| `migo_client.py` | `MigoThermostatClient` with settings, quick-action, schedule-switch and raw-status methods |
+| `entity.py` | Merges homesdata/getconfigs/readonly-state/homestatus module and room records; stores room modes, humidities and boiler quick-action modes |
 | `number.py` | Heating curve, hysteresis, PID period, DHW setpoint, room temperature offset |
-| `select.py` | Heating type, heating algorithm, DHW storage mode |
-| `switch.py` | Anticipation, DHW always on |
+| `select.py` | Heating type, heating algorithm, DHW storage mode, active heating schedule, relay polarity |
+| `switch.py` | Anticipation, DHW always on, Away |
 | `button.py` | Reset heating curve |
-| `sensor.py` | Live heating power request |
-| `const.py` | Registers the button platform |
+| `sensor.py` | Heating power request, room temperature/humidity, boiler mode, water pressure, WiFi/RF, firmware, battery state |
+| `binary_sensor.py` | Boiler/eBus/maintenance/water-pressure/internal errors, boiler status, reachability, Away, scheduled DHW |
+| `datetime.py` | Away return time (loaded only when the HA version has the datetime platform) |
+| `climate.py` | MiGo quick-action presets, HVAC OFF, boost, Away, DHW-only and frost-guard writes |
+| `water_heater.py` | MiGo DHW setpoint read/write and quick-action operation modes; legacy vSMART paths retained |
+| `const.py` | Registers binary_sensor, button and conditional datetime platforms |
 | `translations/en.json`, `translations/it.json` | New entity names/states |
-| `tests/test_migo_features.py`, `tests/test_migo_client.py`, `tests/test_migo_entities.py` | Regression tests for conversions, request shapes, settings merge and entity/platform registration |
+| `tests/test_migo_features.py`, `tests/test_migo_client.py`, `tests/test_migo_entities.py`, `tests/test_migo_schedule.py` | Regression tests for conversions, request shapes, settings/status merges, quick-action writes, schedule resolution and entity/platform registration |
 
 ### Read flow
 
 1. `api/homesdata` is fetched by `MigoThermostatClient.async_get_homes_data_with_raw`,
    yielding both the upstream `Home` objects and the raw home settings
-   (`anticipation`, `therm_heating_type`, `therm_setpoint_default_duration`).
+   (`anticipation`, `therm_heating_type`, `therm_setpoint_default_duration`,
+   `therm_mode`, schedules, modules and rooms).
 2. `api/getthermostatsdata` remains the legacy device/thermostat source.
 3. `syncapi/v1/homestatus` is fetched once per home. The library's validated
-   snapshot is reused, and `heating_power_request` is read from the same
-   response.
+   snapshot is reused, and the same response supplies raw room fields
+   (humidity, reachability), raw module fields (boiler/eBus errors, pressure,
+   signals) and `heating_power_request`.
 4. `syncapi/v1/getconfigs` is fetched once per home; module settings and room
    settings are retained.
 5. `syncapi/v1/getreadonlydevicestate` is fetched once; its module records are
    merged over the `getconfigs` records, matching the web app's reducer.
+
+Merge order for module settings is homesdata (static) → getconfigs →
+getreadonlydevicestate → homestatus (live). Room records merge the same way.
+This is the order the MiGo settings web app uses, with live status taking
+precedence over stale configuration.
 
 All MiGo settings calls are optional. A failure is logged at debug level and
 does not affect legacy thermostat control, room temperatures or boiler status.
@@ -257,7 +294,7 @@ Ran in this workspace:
 - `python -m py_compile` over the integration.
 - `ruff check custom_components/vaillant_vsmart_ng` — all checks passed.
 - `pytest` under Home Assistant 2025.12.5 (Python 3.13) for the new tests and
-  the maintainable existing tests — 133 passed. The new files alone are 24
+  the maintainable existing tests — 150 passed. The new files alone are 41
   tests; the additional entity/platform tests exercise Home Assistant
   `CoordinatorEntity` and platform registration without a real cloud account.
 - Four legacy test modules (`test_api.py`, `test_config_flow.py`,
@@ -273,6 +310,20 @@ Not verified:
 - The `syncapi/v1/getreadonlydevicestate` request is sent as POST JSON. The
   web app uses GET; Netatmo's sync API accepts POST for its other read
   endpoints, but this specific method has not been confirmed live.
+- MiGo quick-action writes (`sethomedata` therm_mode/temperature_control_mode
+  and `setstate` room modes) use the shapes documented by the settings web
+  app and the `ha-migo-netatmo` reference, but were not exercised against a
+  live boiler from this workspace.
+- The active-schedule select uses `api/switchhomeschedule`. The native app
+  also has `api/deletehomeschedule`/`api/renamehomeschedule`; schedule editing
+  was intentionally left out because its payloads could not be verified live.
+- The diagnostic sensor fields (`boiler_error`, `ebus_error`,
+  `water_pressure`, `wifi_strength`, `rf_strength`, `firmware_revision`,
+  `behavior`) depend on the account/device exposing them in homesdata,
+  getconfigs, readonly state or homestatus.
+- The `datetime` platform is loaded only when the installed Home Assistant
+  exposes `homeassistant.components.datetime`; older versions keep all other
+  entities but do not get the Away-until entity.
 - The fork preserves the upstream `app_thermostat_vaillant` identifier. A
   brand-specific identifier may be required for some MiGo/Saunier Duval
   accounts.

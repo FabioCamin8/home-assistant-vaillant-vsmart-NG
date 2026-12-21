@@ -35,7 +35,7 @@ from .room_setpoint import (
 from .boiler_status import resolve_boiler_statuses
 from .home_targeting import target_home, target_room
 from .migo_client import MigoThermostatClient
-from .migo_features import resolve_room_values
+from .migo_features import derive_boiler_mode, resolve_room_values
 
 UPDATE_INTERVAL = timedelta(minutes=5)
 
@@ -51,6 +51,7 @@ async def _async_load_migo_settings(
     client: ThermostatClient,
     homes: list[Home],
     room_settings: dict[str, dict],
+    module_configs: dict[str, dict] | None = None,
 ) -> tuple[dict[str, dict], dict[str, dict]]:
     """Fetch MiGo module/home settings, merging both known endpoints.
 
@@ -58,7 +59,7 @@ async def _async_load_migo_settings(
     read-only device-state records on top. Both are optional for vSMART.
     """
 
-    module_configs: dict[str, dict] = {}
+    module_configs = dict(module_configs or {})
     home_configs: dict[str, dict] = {}
 
     migo_client = isinstance(client, MigoThermostatClient)
@@ -97,6 +98,101 @@ async def _async_load_migo_settings(
     return module_configs, home_configs
 
 
+async def _async_fetch_home_statuses(
+    client: ThermostatClient, homes: list[Home]
+) -> tuple[
+    dict[str, dict],
+    dict[str, dict],
+    dict[str, dict[str, float]],
+    dict[str, dict[str, dict]],
+    dict[str, dict[str, dict]],
+]:
+    """Fetch optional homestatus data for every MiGo home."""
+
+    statuses_by_home: dict[str, dict] = {}
+    boiler_statuses_by_home: dict[str, dict] = {}
+    heating_power_by_home: dict[str, dict[str, float]] = {}
+    room_status_by_home: dict[str, dict[str, dict]] = {}
+    module_status_by_home: dict[str, dict[str, dict]] = {}
+
+    for home in homes:
+        if not home.id or not any(room.module_ids for room in home.rooms):
+            continue
+        try:
+            if isinstance(client, MigoThermostatClient):
+                snapshot, heating_power, room_status, module_status = (
+                    await client.async_get_home_status_details(home.id)
+                )
+            else:
+                snapshot = await client.async_get_home_status_snapshot(home.id)
+                heating_power = {}
+                room_status = {}
+                module_status = {}
+        except (ApiException, ValueError) as ex:
+            # Do not log exception bodies; they may include account IDs.
+            _LOGGER.warning(
+                "Vaillant homestatus unavailable (%s); using legacy temperatures and boiler states",
+                type(ex).__name__,
+            )
+            continue
+        statuses_by_home[home.id] = snapshot.rooms
+        boiler_statuses_by_home[home.id] = snapshot.boiler_statuses
+        heating_power_by_home[home.id] = heating_power
+        room_status_by_home[home.id] = room_status
+        module_status_by_home[home.id] = module_status
+
+    return (
+        statuses_by_home,
+        boiler_statuses_by_home,
+        heating_power_by_home,
+        room_status_by_home,
+        module_status_by_home,
+    )
+
+
+def _derive_migo_room_data(
+    homes: list[Home],
+    devices: list[Device],
+    statuses_by_home: dict[str, dict],
+    room_status_by_home: dict[str, dict[str, dict]],
+    home_settings: dict[str, dict],
+) -> tuple[dict[str, str], dict[str, float], dict[str, str]]:
+    """Derive room modes/humidity and per-home boiler quick-action modes."""
+
+    modes_by_home = {
+        home_id: {
+            room_id: status.setpoint_mode
+            for room_id, status in statuses.items()
+            if status.setpoint_mode
+        }
+        for home_id, statuses in statuses_by_home.items()
+    }
+    room_modes = resolve_room_values(homes, devices, modes_by_home)
+
+    humidities_by_home: dict[str, dict[str, float]] = {}
+    for home_id, statuses in room_status_by_home.items():
+        humidities: dict[str, float] = {}
+        for room_id, status in statuses.items():
+            humidity = status.get("humidity")
+            if isinstance(humidity, (int, float)) and not isinstance(humidity, bool):
+                humidities[room_id] = float(humidity)
+        humidities_by_home[home_id] = humidities
+    room_humidities = resolve_room_values(homes, devices, humidities_by_home)
+
+    boiler_modes = {
+        home.id: derive_boiler_mode(
+            home_settings.get(home.id, {}).get("therm_mode"),
+            [
+                status.setpoint_mode
+                for status in statuses_by_home.get(home.id, {}).values()
+            ],
+        )
+        for home in homes
+        if home.id
+    }
+    return room_modes, room_humidities, boiler_modes
+
+
 class VaillantData:
     """Class holding data which coordinator provides to the entity."""
 
@@ -109,7 +205,10 @@ class VaillantData:
                  module_configs: dict[str, dict] | None = None,
                  home_configs: dict[str, dict] | None = None,
                  home_settings: dict[str, dict] | None = None,
-                 room_settings: dict[str, dict] | None = None) -> None:
+                 room_settings: dict[str, dict] | None = None,
+                 room_modes: dict[str, str] | None = None,
+                 room_humidities: dict[str, float] | None = None,
+                 boiler_modes: dict[str, str] | None = None) -> None:
         """Initialize."""
 
         self.client = client
@@ -137,6 +236,12 @@ class VaillantData:
         self.home_configs = home_configs if home_configs is not None else {}
         self.home_settings = home_settings if home_settings is not None else {}
         self.room_settings = room_settings if room_settings is not None else {}
+        # Raw per-room states for MiGo quick actions / diagnostics.
+        self.room_modes = room_modes if room_modes is not None else {}
+        self.room_humidities = (
+            room_humidities if room_humidities is not None else {}
+        )
+        self.boiler_modes = boiler_modes if boiler_modes is not None else {}
 
 
 class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
@@ -180,32 +285,21 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
                 for room in raw_home.get("rooms") or []:
                     if isinstance(room, dict) and isinstance(room.get("id"), str):
                         room_settings[room["id"]] = room
+            static_module_configs: dict[str, dict] = {}
+            for raw_home in home_settings.values():
+                for module in raw_home.get("modules") or []:
+                    if isinstance(module, dict) and isinstance(module.get("id"), str):
+                        static_module_configs[module["id"]] = dict(module)
 
             # Homestatus is optional: failure must not affect boiler controls
             # or other entities. Legacy temperatures and boiler states remain fallback.
-            statuses_by_home = {}
-            boiler_statuses_by_home = {}
-            heating_power_by_home: dict[str, dict[str, float]] = {}
-            for home in homes:
-                if not home.id or not any(room.module_ids for room in home.rooms):
-                    continue
-                try:
-                    if isinstance(self._client, MigoThermostatClient):
-                        snapshot, heating_power = (
-                            await self._client.async_get_home_status_with_power(home.id)
-                        )
-                    else:
-                        snapshot = await self._client.async_get_home_status_snapshot(home.id)
-                        heating_power = {}
-                    statuses_by_home[home.id] = snapshot.rooms
-                    boiler_statuses_by_home[home.id] = snapshot.boiler_statuses
-                    heating_power_by_home[home.id] = heating_power
-                except (ApiException, ValueError) as ex:
-                    # Do not log exception bodies; they may include account IDs.
-                    _LOGGER.warning(
-                        "Vaillant homestatus unavailable (%s); using legacy temperatures and boiler states",
-                        type(ex).__name__,
-                    )
+            (
+                statuses_by_home,
+                boiler_statuses_by_home,
+                heating_power_by_home,
+                room_status_by_home,
+                module_status_by_home,
+            ) = await _async_fetch_home_statuses(self._client, homes)
             room_temperatures = resolve_room_temperatures(
                 homes, devices, statuses_by_home
             )
@@ -216,13 +310,22 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
             heating_power_requests = resolve_room_values(
                 homes, devices, heating_power_by_home
             )
+            room_modes, room_humidities, boiler_modes = _derive_migo_room_data(
+                homes, devices, statuses_by_home, room_status_by_home, home_settings
+            )
 
             # MiGo/Vaillant settings. These endpoints are optional: vSMART
             # installations may not expose all of them. Failure never affects
             # thermostat control or the legacy readings above.
             module_configs, home_configs = await _async_load_migo_settings(
-                self._client, homes, room_settings
+                self._client, homes, room_settings, static_module_configs
             )
+            for modules in module_status_by_home.values():
+                for module_id, module in modules.items():
+                    module_configs.setdefault(module_id, {}).update(module)
+            for rooms in room_status_by_home.values():
+                for room_id, room in rooms.items():
+                    room_settings.setdefault(room_id, {}).update(room)
 
             # Diagnostic only: the climate entity uses precisely this lookup.
             # Log numeric temperatures and positional indices, never IDs,
@@ -306,7 +409,8 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
             return VaillantData(
                 self._client, homes, devices, measurements, room_temperatures,
                 boiler_statuses, room_setpoints, heating_power_requests,
-                module_configs, home_configs, home_settings, room_settings
+                module_configs, home_configs, home_settings, room_settings,
+                room_modes, room_humidities, boiler_modes
             )
         except RequestUnauthorizedException as ex:
             raise ConfigEntryAuthFailed from ex
@@ -375,6 +479,12 @@ class VaillantDeviceEntity(CoordinatorEntity[VaillantData]):
         return self.coordinator.data.home_settings.get(home.id, {})
 
     @property
+    def _module_config(self) -> dict[str, Any]:
+        """Return the MiGo module settings for this device."""
+
+        return self.coordinator.data.module_configs.get(self._device_id, {})
+
+    @property
     def _device(self) -> Device:
         """Return the device which this entity represents."""
 
@@ -410,12 +520,6 @@ class VaillantSettingsEntity(VaillantDeviceEntity):
         """Return a stable unique ID that does not collide with other platforms."""
 
         return f"{self._device_id}_{self._settings_unique_id_suffix}"
-
-    @property
-    def _module_config(self) -> dict[str, Any]:
-        """Return the MiGo module settings for this gateway."""
-
-        return self.coordinator.data.module_configs.get(self._device_id, {})
 
 
 class VaillantModuleEntity(CoordinatorEntity[VaillantData]):
@@ -471,6 +575,21 @@ class VaillantModuleEntity(CoordinatorEntity[VaillantData]):
         return self.coordinator.data.modules[self._module_id]
 
     @property
+    def _module_config(self) -> dict[str, Any]:
+        """Return the MiGo module settings/status for this module."""
+
+        return self.coordinator.data.module_configs.get(self._module_id, {})
+
+    @property
+    def _home_settings(self) -> dict[str, Any]:
+        """Return the raw homesdata entry for this module's home."""
+
+        home = target_home(self.coordinator.data.homes.values(), [self._module_id])
+        if home is None:
+            return {}
+        return self.coordinator.data.home_settings.get(home.id, {})
+
+    @property
     def unique_id(self) -> str:
         """Return a unique ID to use for this entity."""
 
@@ -489,6 +608,19 @@ class VaillantModuleEntity(CoordinatorEntity[VaillantData]):
         return module_device_info(
             self.hass, self.coordinator.config_entry.entry_id, self._device, self._module
         )
+
+
+class VaillantModuleSettingsEntity(VaillantModuleEntity):
+    """Base class for MiGo settings/diagnostics attached to a thermostat."""
+
+    # Subclasses must set a suffix unique within their platform.
+    _settings_unique_id_suffix = ""
+
+    @property
+    def unique_id(self) -> str:
+        """Return a stable unique ID that does not collide with other entities."""
+
+        return f"{self._module_id}_{self._settings_unique_id_suffix}"
 
 
 class VaillantProgramEntity(CoordinatorEntity[VaillantData]):

@@ -18,7 +18,12 @@ from .entity import (
     VaillantProgramEntity,
     VaillantSettingsEntity,
 )
-from .migo_features import read_anticipation
+from .migo_features import (
+    MODE_AWAY,
+    MODE_SCHEDULE,
+    read_anticipation,
+    read_away_mode,
+)
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -47,6 +52,10 @@ async def async_setup_entry(
         )
         new_devices.extend(
             VaillantDhwAlwaysOnSwitch(coordinator, device.id)
+            for device in coordinator.data.devices.values()
+        )
+        new_devices.extend(
+            VaillantAwayModeSwitch(coordinator, device.id)
             for device in coordinator.data.devices.values()
         )
     async_add_devices(new_devices)
@@ -129,6 +138,9 @@ class VaillantHwbSwitch(VaillantDeviceEntity, SwitchEntity):
     def is_on(self) -> bool:
         """Return true if the switch is on, false otherwise."""
 
+        value = self._module_config.get("dhw_enabled")
+        if isinstance(value, bool):
+            return value
         return self._device.setpoint_hwb.setpoint_activate
 
     async def async_turn_on(self, **kwargs):
@@ -280,3 +292,54 @@ class VaillantDhwAlwaysOnSwitch(VaillantSettingsEntity, SwitchEntity):
             raise HomeAssistantError("Unable to disable DHW always-on") from ex
 
         await self.coordinator.async_request_refresh()
+
+
+class VaillantAwayModeSwitch(VaillantSettingsEntity, SwitchEntity):
+    """MiGo home-wide Away switch."""
+
+    _settings_unique_id_suffix = "away_mode"
+
+    @property
+    def translation_key(self) -> str:
+        """Return the translation key."""
+
+        return "away_mode"
+
+    @property
+    def device_class(self) -> SwitchDeviceClass:
+        """Return the device class."""
+
+        return SwitchDeviceClass.SWITCH
+
+    @property
+    def is_on(self) -> bool:
+        """Return whether Away mode is active."""
+
+        return read_away_mode(self._home_settings)
+
+    async def _async_set_away(self, enabled: bool) -> None:
+        """Write the home-level therm_mode."""
+
+        try:
+            await self._client.async_set_home_therm_mode(
+                self._home.id,
+                MODE_AWAY if enabled else MODE_SCHEDULE,
+                None,
+            )
+        except RequestUnauthorizedException:
+            raise
+        except ApiException as ex:
+            _LOGGER.exception("Unable to set Away mode: %s", ex)
+            raise HomeAssistantError("Unable to set Away mode") from ex
+
+        await self.coordinator.async_request_refresh()
+
+    async def async_turn_on(self, **kwargs) -> None:
+        """Enable Away mode."""
+
+        await self._async_set_away(True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        """Disable Away mode."""
+
+        await self._async_set_away(False)

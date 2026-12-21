@@ -75,6 +75,16 @@
                     "water_tank": "Water tank",
                     "instantaneous": "Instantaneous"
                 }
+            },
+            "active_schedule": {
+                "name": "Active heating schedule"
+            },
+            "relay_polarity": {
+                "name": "Relay polarity",
+                "state": {
+                    "normal": "Normal",
+                    "inverted": "Inverted"
+                }
             }
         },
         "button": {
@@ -103,6 +113,70 @@
             },
             "heating_power_request": {
                 "name": "Heating power request"
+            },
+            "room_temperature": {
+                "name": "Room temperature"
+            },
+            "room_humidity": {
+                "name": "Room humidity"
+            },
+            "boiler_mode": {
+                "name": "Boiler mode",
+                "state": {
+                    "normal": "Normal",
+                    "dhw_only": "Hot water only",
+                    "frost_guard": "Frost guard"
+                }
+            },
+            "water_pressure": {
+                "name": "Water pressure"
+            },
+            "wifi_strength": {
+                "name": "WiFi signal"
+            },
+            "rf_strength": {
+                "name": "RF signal"
+            },
+            "gateway_firmware": {
+                "name": "Gateway firmware"
+            },
+            "thermostat_firmware": {
+                "name": "Thermostat firmware"
+            },
+            "battery_state": {
+                "name": "Battery state"
+            }
+        },
+        "binary_sensor": {
+            "boiler_error": {
+                "name": "Boiler error"
+            },
+            "ebus_error": {
+                "name": "eBus error"
+            },
+            "maintenance": {
+                "name": "Maintenance needed"
+            },
+            "water_pressure_low": {
+                "name": "Water pressure low"
+            },
+            "internal_error": {
+                "name": "Internal boiler error"
+            },
+            "away_mode": {
+                "name": "Away mode"
+            },
+            "dhw_schedule": {
+                "name": "Scheduled hot water"
+            },
+            "boiler_status": {
+                "name": "Boiler status"
+            },
+            "reachable": {
+                "name": "Reachable"
+            },
+            "gateway_reachable": {
+                "name": "Gateway reachable"
             }
         },
         "switch": {
@@ -114,6 +188,14 @@
             },
             "dhw_always_on": {
                 "name": "DHW always on"
+            },
+            "away_mode": {
+                "name": "Away mode"
+            }
+        },
+        "datetime": {
+            "away_until": {
+                "name": "Away until"
             }
         },
         "water_heater": {

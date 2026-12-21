@@ -46,15 +46,23 @@ controls:
 | Platform | Added entities |
 | --- | --- |
 | Number | Heating curve, hysteresis threshold, PID minimum heating time, DHW setpoint, per-room temperature offset |
-| Select | Heating type, heating algorithm, DHW storage mode |
-| Switch | Heating anticipation, DHW always on |
+| Select | Heating type, heating algorithm, DHW storage mode, active heating schedule, relay polarity |
+| Switch | Heating anticipation, DHW always on, Away |
 | Button | Reset heating curve |
-| Sensor | Live heating power request (0–100 %) per thermostat |
+| Sensor | Heating power request (0–100 %), room temperature/humidity, boiler mode, water pressure, WiFi/RF signal, firmware, battery state |
+| Binary sensor | Boiler/eBus/maintenance/water-pressure/internal errors, boiler status, reachability, Away, scheduled DHW |
+| Climate | MiGo quick actions: Normal, Away, DHW only, Frost guard, Boost; HVAC OFF |
+| Datetime | Away until a date/time (when the HA version supports the platform) |
+| Water heater | MiGo DHW quick-action operation modes |
 
 The entities are created only when those endpoints return data, so accounts
 that do not expose the MiGo/Vaillant settings keep the upstream vSMART
 behaviour. The heating curve is the app's *Curva di riscaldamento*: UI
 0.0–5.0 in 0.1 steps, stored by the API as `slope × 10`.
+
+The major remaining app gap is schedule editing (create/modify/delete/rename)
+and account/room/installer/data management. The full per-feature gap table is
+in [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md).
 
 See [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md) for the decompiled endpoint
 inventory, the settings field mapping and the verification status.
@@ -68,6 +76,14 @@ local time. The attribute is `None` when the thermostat follows its schedule
 or when the cloud does not provide a usable deadline.
 
 ## Installation
+
+### HACS custom repository (this MiGo fork)
+
+1. In HACS open **Integrations → ⋮ → Custom repositories**.
+2. Add `https://github.com/FabioCamin8/home-assistant-vaillant-vsmart-NG`
+   with category **Integration**.
+3. Install **Vaillant vSMART NG MiGo** (release `v0.3.0`).
+4. Restart Home Assistant and add the integration with the MiGo credentials.
 
 ### HACS / Marketplace — recommended
 

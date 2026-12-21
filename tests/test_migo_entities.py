@@ -5,9 +5,32 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+from homeassistant.components.climate.const import (
+    PRESET_AWAY,
+    PRESET_BOOST,
+    HVACMode,
+)
 from vaillant_netatmo_api_ng import Device, Home
 
-from custom_components.vaillant_vsmart_ng import button, number, select, sensor, switch
+from custom_components.vaillant_vsmart_ng import (
+    binary_sensor,
+    button,
+    const,
+    number,
+    select,
+    sensor,
+    switch,
+)
+try:
+    from custom_components.vaillant_vsmart_ng import datetime as datetime_platform
+except ImportError:
+    datetime_platform = None
+from custom_components.vaillant_vsmart_ng.climate import (
+    PRESET_DHW_ONLY,
+    PRESET_FROST_GUARD,
+    PRESET_NORMAL,
+    VaillantClimate,
+)
 from custom_components.vaillant_vsmart_ng.const import DOMAIN
 from custom_components.vaillant_vsmart_ng.entity import (
     _async_load_migo_settings,
@@ -15,6 +38,7 @@ from custom_components.vaillant_vsmart_ng.entity import (
     VaillantData,
 )
 from custom_components.vaillant_vsmart_ng.migo_client import MigoThermostatClient
+from custom_components.vaillant_vsmart_ng.room_setpoint import RoomSetpoint
 from custom_components.vaillant_vsmart_ng.number import (
     VaillantDhwSetpointNumber,
     VaillantHeatingCurveNumber,
@@ -26,6 +50,7 @@ from custom_components.vaillant_vsmart_ng.select import (
     VaillantDhwControlSelect,
     VaillantHeatingAlgorithmSelect,
     VaillantHeatingTypeSelect,
+    VaillantRelayPolaritySelect,
 )
 from custom_components.vaillant_vsmart_ng.sensor import (
     VaillantHeatingPowerRequestSensor,
@@ -33,6 +58,11 @@ from custom_components.vaillant_vsmart_ng.sensor import (
 from custom_components.vaillant_vsmart_ng.switch import (
     VaillantAnticipationSwitch,
     VaillantDhwAlwaysOnSwitch,
+)
+from custom_components.vaillant_vsmart_ng.water_heater import (
+    OPERATION_HEATING,
+    OPERATION_HOT_WATER_ONLY,
+    VaillantWaterHeater,
 )
 
 
@@ -87,6 +117,98 @@ def make_coordinator(hass, client):
         },
     )
     coordinator.data = data
+    coordinator.last_update_success = True
+    coordinator.async_request_refresh = AsyncMock()
+    return coordinator
+
+
+class RecordingMigoClient(MigoThermostatClient):
+    """MiGo client that records quick-action writes."""
+
+    def __init__(self):
+        """Do not construct an HTTP transport."""
+
+        self.calls = []
+
+    async def async_set_home_therm_mode(self, home_id, mode, endtime=None):
+        """Record a home mode write."""
+
+        self.calls.append(("home_therm_mode", home_id, mode, endtime))
+
+    async def async_set_temperature_control_mode(self, home_id, mode):
+        """Record a temperature_control_mode write."""
+
+        self.calls.append(("temperature_control_mode", home_id, mode))
+
+    async def async_set_room_state(
+        self, home_id, room_id, mode, temperature=None, end_time=None
+    ):
+        """Record a room state write."""
+
+        self.calls.append(
+            ("room_state", home_id, room_id, mode, temperature, end_time)
+        )
+
+    async def async_switch_home_schedule(self, home_id, schedule_id):
+        """Record a schedule switch."""
+
+        self.calls.append(("schedule", home_id, schedule_id))
+
+    async def async_set_relay_polarity(self, device_id, inverted):
+        """Record a polarity write."""
+
+        self.calls.append(("relay_polarity", device_id, inverted))
+
+
+def make_migo_coordinator(
+    hass,
+    *,
+    therm_mode="schedule",
+    room_mode="home",
+    target=21.0,
+    away_endtime=None,
+    schedules=None,
+):
+    """Build a coordinator with MiGo quick-action data."""
+
+    client = RecordingMigoClient()
+    coordinator = VaillantCoordinator(hass, client)
+    home = Home(
+        id="home",
+        name="Home",
+        rooms=[{"id": "room", "module_ids": ["thermostat"]}],
+    )
+    device = Device(
+        _id="gateway",
+        type="NAVaillant",
+        station_name="Boiler",
+        system_mode="winter",
+        modules=[{"_id": "thermostat", "type": "NAThermVaillant"}],
+    )
+    coordinator.data = VaillantData(
+        client,
+        [home],
+        [device],
+        {},
+        room_temperatures={"thermostat": 20.0},
+        boiler_statuses={"thermostat": True},
+        room_setpoints={
+            "thermostat": RoomSetpoint(room_mode, target)
+        },
+        module_configs={"gateway": {}, "thermostat": {}},
+        home_configs={"home": {"id": "home"}},
+        home_settings={
+            "home": {
+                "therm_mode": therm_mode,
+                "therm_mode_endtime": away_endtime,
+                "therm_setpoint_default_duration": 180,
+                "schedules": schedules or [],
+            }
+        },
+        room_settings={"room": {"name": "Living"}},
+        room_modes={"thermostat": room_mode},
+        boiler_modes={"home": "normal"},
+    )
     coordinator.last_update_success = True
     coordinator.async_request_refresh = AsyncMock()
     return coordinator
@@ -217,6 +339,232 @@ async def test_settings_merge_configs_and_readonly_state(hass):
     assert room_settings["room"]["measure_offset_NAVaillant_temperature"] == -0.5
 
 
+async def test_migo_climate_preset_derivation(hass):
+    """Climate exposes the same quick-action state as the MiGo app."""
+
+    normal = VaillantClimate(
+        make_migo_coordinator(hass, room_mode="home"), "gateway", "thermostat"
+    )
+    assert normal.hvac_mode == HVACMode.AUTO
+    assert normal.preset_mode == PRESET_NORMAL
+
+    boost = VaillantClimate(
+        make_migo_coordinator(
+            hass, room_mode="manual", target=30.0
+        ),
+        "gateway",
+        "thermostat",
+    )
+    assert boost.hvac_mode == HVACMode.HEAT
+    assert boost.preset_mode == PRESET_BOOST
+
+    dhw_only = VaillantClimate(
+        make_migo_coordinator(hass, room_mode="hg"), "gateway", "thermostat"
+    )
+    assert dhw_only.hvac_mode == HVACMode.OFF
+    assert dhw_only.preset_mode == PRESET_DHW_ONLY
+
+    frost_guard = VaillantClimate(
+        make_migo_coordinator(
+            hass, therm_mode="hg", room_mode="home"
+        ),
+        "gateway",
+        "thermostat",
+    )
+    assert frost_guard.hvac_mode == HVACMode.OFF
+    assert frost_guard.preset_mode == PRESET_FROST_GUARD
+
+    away = VaillantClimate(
+        make_migo_coordinator(
+            hass, therm_mode="away", room_mode="home"
+        ),
+        "gateway",
+        "thermostat",
+    )
+    assert away.hvac_mode == HVACMode.AUTO
+    assert away.preset_mode == PRESET_AWAY
+
+
+async def test_migo_climate_writes_quick_actions(hass):
+    """Preset writes use sethomedata and setstate in the app's order."""
+
+    coordinator = make_migo_coordinator(hass, room_mode="home")
+    climate = VaillantClimate(coordinator, "gateway", "thermostat")
+    client = coordinator.data.client
+
+    await climate.async_set_preset_mode(PRESET_DHW_ONLY)
+    assert client.calls == [
+        ("home_therm_mode", "home", "schedule", None),
+        ("temperature_control_mode", "home", "cooling"),
+        ("room_state", "home", "room", "hg", None, None),
+    ]
+
+    client.calls.clear()
+    await climate.async_set_preset_mode(PRESET_AWAY)
+    assert client.calls == [
+        ("home_therm_mode", "home", "away", None)
+    ]
+
+    client.calls.clear()
+    await climate.async_set_hvac_mode(HVACMode.HEAT)
+    assert client.calls[0] == ("temperature_control_mode", "home", "heating")
+    assert client.calls[1][0:4] == (
+        "room_state",
+        "home",
+        "room",
+        "manual",
+    )
+
+
+async def test_migo_climate_temperature_write_resets_dhw_only_first(hass):
+    """A manual setpoint clears a leftover DHW-only home flag."""
+
+    coordinator = make_migo_coordinator(hass, room_mode="home")
+    climate = VaillantClimate(coordinator, "gateway", "thermostat")
+    client = coordinator.data.client
+
+    await climate.async_set_temperature(temperature=22.5)
+
+    assert client.calls[0] == ("temperature_control_mode", "home", "heating")
+    assert client.calls[1][0:5] == (
+        "room_state",
+        "home",
+        "room",
+        "manual",
+        22.5,
+    )
+
+
+async def test_migo_water_heater_quick_action_modes(hass):
+    """The water heater operation modes follow the app's quick actions."""
+
+    coordinator = make_migo_coordinator(hass, room_mode="hg")
+    coordinator.data.boiler_modes["home"] = "dhw_only"
+    water_heater = VaillantWaterHeater(coordinator, "gateway")
+
+    assert water_heater.current_operation == OPERATION_HOT_WATER_ONLY
+
+    await water_heater.async_set_operation_mode(OPERATION_HEATING)
+    assert coordinator.data.client.calls == [
+        ("home_therm_mode", "home", "schedule", None),
+        ("room_state", "home", "room", "home", None, None),
+    ]
+
+
+async def test_relay_polarity_select(hass):
+    """The relay polarity setting reads and writes the behavior bit."""
+
+    coordinator = make_migo_coordinator(hass)
+    coordinator.data.module_configs["thermostat"] = {"behavior": 64}
+    entity = VaillantRelayPolaritySelect(
+        coordinator, "gateway", "thermostat"
+    )
+
+    assert entity.current_option == "inverted"
+    await entity.async_select_option("normal")
+    assert coordinator.data.client.calls == [
+        ("relay_polarity", "thermostat", False)
+    ]
+
+
+async def test_away_switch_and_schedule_select(hass):
+    """Away and active-schedule entities write the app's endpoints."""
+
+    coordinator = make_migo_coordinator(
+        hass,
+        therm_mode="away",
+        schedules=[
+            {"id": "s1", "type": "therm", "name": "Comfort", "selected": True},
+            {"id": "s2", "type": "therm", "name": "Eco"},
+        ],
+    )
+    away = switch.VaillantAwayModeSwitch(coordinator, "gateway")
+    schedule = select.VaillantActiveScheduleSelect(coordinator, "gateway")
+
+    assert away.is_on is True
+    assert schedule.options == ["Comfort", "Eco"]
+    assert schedule.current_option == "Comfort"
+
+    await away.async_turn_off()
+    await schedule.async_select_option("Eco")
+
+    assert coordinator.data.client.calls == [
+        ("home_therm_mode", "home", "schedule", None),
+        ("schedule", "home", "s2"),
+    ]
+
+
+async def test_boiler_mode_and_diagnostic_entities(hass):
+    """Derived boiler mode and raw error/diagnostic fields are exposed."""
+
+    coordinator = make_migo_coordinator(hass)
+    coordinator.data.module_configs["gateway"] = {
+        "boiler_error": ["maintenance", "water_pressure"],
+        "ebus_error": True,
+        "water_pressure": 1.4,
+        "wifi_strength": 80,
+    }
+    coordinator.data.module_configs["thermostat"] = {
+        "reachable": False,
+        "rf_strength": 70,
+    }
+    coordinator.data.room_humidities["thermostat"] = 55.0
+
+    assert sensor.VaillantBoilerModeSensor(
+        coordinator, "gateway"
+    ).native_value == "normal"
+    assert sensor.VaillantWaterPressureSensor(
+        coordinator, "gateway"
+    ).native_value == 1.4
+    assert sensor.VaillantRoomHumiditySensor(
+        coordinator, "gateway", "thermostat"
+    ).native_value == 55.0
+
+    assert binary_sensor.VaillantMaintenanceBinarySensor(
+        coordinator, "gateway"
+    ).is_on is True
+    assert binary_sensor.VaillantWaterPressureLowBinarySensor(
+        coordinator, "gateway"
+    ).is_on is True
+    assert binary_sensor.VaillantEbusErrorBinarySensor(
+        coordinator, "gateway"
+    ).is_on is True
+    assert binary_sensor.VaillantReachableBinarySensor(
+        coordinator, "gateway", "thermostat"
+    ).is_on is False
+
+
+async def test_away_until_datetime(hass):
+    """Away-until reads homesdata and writes Away with an endtime."""
+
+    if not (const.HAS_DATETIME and datetime_platform is not None):
+        return
+
+    from datetime import UTC, datetime, timedelta
+
+    future = datetime.now(UTC) + timedelta(hours=2)
+    endtime = int(future.timestamp())
+    coordinator = make_migo_coordinator(
+        hass, therm_mode="away", away_endtime=endtime
+    )
+    entity = datetime_platform.VaillantAwayUntilDateTime(
+        coordinator, "gateway"
+    )
+
+    assert entity.native_value == datetime.fromtimestamp(endtime, tz=UTC)
+
+    new_value = datetime.now(UTC) + timedelta(hours=3)
+    await entity.async_set_value(new_value)
+    assert coordinator.data.client.calls == [
+        (
+            "home_therm_mode",
+            "home",
+            "away",
+            int(new_value.timestamp()),
+        )
+    ]
+
+
 async def test_platforms_create_migo_entities(hass):
     """Every added platform registers its entities from coordinator data."""
 
@@ -225,7 +573,10 @@ async def test_platforms_create_migo_entities(hass):
     entry = SimpleNamespace(entry_id="entry")
 
     created = {}
-    for platform in (number, select, switch, sensor, button):
+    platforms = [number, select, switch, sensor, button, binary_sensor]
+    if const.HAS_DATETIME and datetime_platform is not None:
+        platforms.append(datetime_platform)
+    for platform in platforms:
         entities = []
 
         def collect(new_entities, bucket=entities):
@@ -256,3 +607,12 @@ async def test_platforms_create_migo_entities(hass):
         entity.translation_key == "reset_heating_curve"
         for entity in created["button"]
     )
+    assert any(
+        entity.translation_key == "boiler_error"
+        for entity in created["binary_sensor"]
+    )
+    if const.HAS_DATETIME and datetime_platform is not None:
+        assert any(
+            entity.translation_key == "away_until"
+            for entity in created["datetime"]
+        )

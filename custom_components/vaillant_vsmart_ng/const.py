@@ -1,4 +1,6 @@
 """Constants for Vaillant vSMART."""
+from importlib.util import find_spec
+
 from vaillant_netatmo_api_ng import MeasurementType
 
 # Base component constants
@@ -7,6 +9,7 @@ NAME = "Vaillant vSMART"
 DOMAIN = __package__.rsplit(".", 1)[-1]
 
 # Platforms
+BINARY_SENSOR = "binary_sensor"
 CLIMATE = "climate"
 NUMBER = "number"
 SELECT = "select"
@@ -14,7 +17,20 @@ SENSOR = "sensor"
 SWITCH = "switch"
 WATER_HEATER = "water_heater"
 BUTTON = "button"
-PLATFORMS = [BUTTON, CLIMATE, NUMBER, SELECT, SENSOR, SWITCH, WATER_HEATER]
+DATETIME = "datetime"
+HAS_DATETIME = find_spec("homeassistant.components.datetime") is not None
+PLATFORMS = [
+    BINARY_SENSOR,
+    BUTTON,
+    CLIMATE,
+    NUMBER,
+    SELECT,
+    SENSOR,
+    SWITCH,
+    WATER_HEATER,
+]
+if HAS_DATETIME:
+    PLATFORMS.append(DATETIME)
 
 # Configuration and options
 CONF_APP_VERSION = "app_version"

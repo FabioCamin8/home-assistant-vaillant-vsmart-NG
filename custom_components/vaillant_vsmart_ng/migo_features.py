@@ -48,6 +48,18 @@ DHW_CONTROL_OPTIONS = ("water_tank", "instantaneous")
 
 HEATING_POWER_REQUEST = "heating_power_request"
 
+MODE_SCHEDULE = "schedule"
+MODE_AWAY = "away"
+MODE_FROST_GUARD = "hg"
+MODE_MANUAL = "manual"
+MODE_HOME = "home"
+MODE_OFF = "off"
+MODE_MAX = "max"
+
+BOILER_MODE_NORMAL = "normal"
+BOILER_MODE_DHW_ONLY = "dhw_only"
+BOILER_MODE_FROST_GUARD = "frost_guard"
+
 
 def _as_number(value: Any) -> float | None:
     """Return a finite real number, rejecting booleans and other JSON types."""
@@ -166,6 +178,114 @@ def read_default_setpoint_duration(
     return int(value) if value is not None else None
 
 
+def read_therm_mode(home_config: Mapping[str, Any] | None) -> str | None:
+    """Read the home-level therm_mode (schedule/away/hg)."""
+
+    value = (home_config or {}).get("therm_mode")
+    return value if isinstance(value, str) and value else None
+
+
+def read_away_mode(home_config: Mapping[str, Any] | None) -> bool:
+    """Return whether home-level Away mode is active."""
+
+    return read_therm_mode(home_config) == MODE_AWAY
+
+
+def read_away_until(
+    home_config: Mapping[str, Any] | None,
+) -> int | None:
+    """Return the Unix return time while Away is active, otherwise None."""
+
+    if not read_away_mode(home_config):
+        return None
+    value = _as_number((home_config or {}).get("therm_mode_endtime"))
+    if value is None or value <= 0:
+        return None
+    return int(value)
+
+
+def derive_boiler_mode(
+    therm_mode: str | None,
+    room_setpoint_modes: Iterable[str | None],
+) -> str:
+    """Derive MiGo's quick-action mode from home and room setpoint modes.
+
+    Frost guard is the home-level `therm_mode == "hg"`. DHW-only is a room
+    in `therm_setpoint_mode == "hg"` while the home itself is not in frost
+    guard. Anything else is Normal. Away is an independent, orthogonal flag.
+    """
+
+    modes = [mode for mode in room_setpoint_modes if mode]
+    if therm_mode == MODE_FROST_GUARD:
+        return BOILER_MODE_FROST_GUARD
+    if MODE_FROST_GUARD in modes:
+        return BOILER_MODE_DHW_ONLY
+    return BOILER_MODE_NORMAL
+
+
+def _status_home(
+    response: Mapping[str, Any], expected_home_id: str | None = None
+) -> Mapping[str, Any] | None:
+    """Return the home object from a successful homestatus response."""
+
+    if response.get("status") != "ok":
+        return None
+    body = response.get("body")
+    if not isinstance(body, Mapping):
+        return None
+    home = body.get("home")
+    if not isinstance(home, Mapping):
+        data = body.get("data")
+        home = data.get("home") if isinstance(data, Mapping) else None
+    if not isinstance(home, Mapping):
+        return None
+    if expected_home_id is not None and home.get("id") != expected_home_id:
+        return None
+    return home
+
+
+def extract_room_statuses(
+    response: Mapping[str, Any], expected_home_id: str | None = None
+) -> dict[str, dict[str, Any]]:
+    """Return raw homestatus room records, last record per room ID."""
+
+    home = _status_home(response, expected_home_id)
+    if home is None:
+        return {}
+    rooms = home.get("rooms")
+    if not isinstance(rooms, list):
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for room in rooms:
+        if not isinstance(room, Mapping):
+            continue
+        room_id = room.get("id")
+        if isinstance(room_id, str) and room_id:
+            result[room_id] = dict(room)
+    return result
+
+
+def extract_module_statuses(
+    response: Mapping[str, Any], expected_home_id: str | None = None
+) -> dict[str, dict[str, Any]]:
+    """Return raw homestatus module records, last record per module ID."""
+
+    home = _status_home(response, expected_home_id)
+    if home is None:
+        return {}
+    modules = home.get("modules")
+    if not isinstance(modules, list):
+        return {}
+    result: dict[str, dict[str, Any]] = {}
+    for module in modules:
+        if not isinstance(module, Mapping):
+            continue
+        module_id = module.get("id")
+        if isinstance(module_id, str) and module_id:
+            result[module_id] = dict(module)
+    return result
+
+
 def extract_room_heating_power(
     response: Mapping[str, Any], expected_home_id: str | None = None
 ) -> dict[str, float]:
@@ -176,19 +296,8 @@ def extract_room_heating_power(
     and conflicting duplicate room records are omitted.
     """
 
-    if response.get("status") != "ok":
-        return {}
-
-    body = response.get("body")
-    if not isinstance(body, Mapping):
-        return {}
-    home = body.get("home")
-    if not isinstance(home, Mapping):
-        data = body.get("data")
-        home = data.get("home") if isinstance(data, Mapping) else None
-    if not isinstance(home, Mapping):
-        return {}
-    if expected_home_id is not None and home.get("id") != expected_home_id:
+    home = _status_home(response, expected_home_id)
+    if home is None:
         return {}
 
     rooms = home.get("rooms")

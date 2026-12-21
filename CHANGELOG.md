@@ -1,11 +1,16 @@
 # Changelog — Home Assistant Vaillant vSMART NG
 
-## Unreleased — MiGo settings
+## 0.3.0 — MiGo settings
 
 - Read the Vaillant settings API used by the MiGo app's settings WebView (`getconfigs` and `getreadonlydevicestate`) and expose the missing controls: heating curve, heating type, heating algorithm, hysteresis, PID minimum heating time, DHW setpoint, DHW storage, DHW always-on, heating anticipation, default manual-setpoint duration and per-room temperature offset.
-- Add a reset-heating-curve button and a live `heating_power_request` sensor (0–100 %).
+- Add a reset-heating-curve button, the MiGo quick actions (Normal, Away, DHW only, Frost guard, Boost), HVAC OFF, an Away switch, an Away-until datetime entity, relay polarity and an active-schedule select.
+- Expose the live `heating_power_request` (0–100 %), room temperature/humidity, boiler mode, water pressure, WiFi/RF signal, firmware and battery-state sensors.
+- Add binary sensors for boiler/eBus/maintenance/water-pressure/internal errors, boiler status, gateway/thermostat reachability, Away and scheduled DHW.
+- Make the water heater read/write MiGo DHW settings and follow the quick-action operation modes while retaining the legacy vSMART path.
+- Merge homesdata static modules, `getconfigs`, `getreadonlydevicestate` and live homestatus records in the same order as the settings web app.
 - Keep all MiGo settings reads/writes optional: an unsupported endpoint is logged at debug level and does not affect the existing thermostat, room temperature, boiler status or energy entities.
-- Add tests for the settings conversions, request shapes, coordinator merge and Home Assistant entity registration. See [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md).
+- Add tests for the settings conversions, request shapes, coordinator merge, schedule helpers, quick-action writes and Home Assistant entity/platform registration. See [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md).
+- Remaining app-only features are documented in the gap table: schedule editing, room/account management, installer pairing, contact service, thermoregulation v1 and data export.
 
 ## 0.2.2 — Manual setpoint end time
 
