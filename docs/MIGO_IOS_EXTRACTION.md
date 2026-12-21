@@ -136,3 +136,6 @@ Most useful first:
   notifications or other app-only features.
 - Add verified native entities/controls to the fork where the API payload
   can be determined.
+
+The first inspected WQ Files app-data backup is summarised in
+[MIGO_IOS_CACHE_ANALYSIS.md](MIGO_IOS_CACHE_ANALYSIS.md).
