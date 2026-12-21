@@ -19,6 +19,7 @@ from .const import (
 )
 from .devices import async_register_gateways
 from .entity import VaillantCoordinator
+from .migo_client import MigoThermostatClient, is_migo_client_id
 
 from .websockets import async_register_websockets
 
@@ -49,7 +50,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     client_secret = entry.data.get(CONF_CLIENT_SECRET)
     token = Token.deserialize(entry.data.get(CONF_TOKEN))
 
-    client = ThermostatClient(
+    # vSMART accounts keep the upstream client and its write paths unchanged.
+    client_class = (
+        MigoThermostatClient if is_migo_client_id(client_id) else ThermostatClient
+    )
+    client = client_class(
         get_async_client(hass),
         TokenStore(client_id, client_secret, token, handle_token_update),
     )
