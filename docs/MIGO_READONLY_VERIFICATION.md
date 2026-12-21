@@ -54,6 +54,32 @@ This dump is enough to verify:
 - the module/room topology and measurement response shapes;
 - the fields available in `gethomeusers` (roles, but not the actual emails).
 
+## First real-account result (redacted)
+
+The first dump from a MiGo/Saunier Duval account (`NAEbusSdbg`, one
+`NAVaillant` gateway and one `NAThermVaillant` thermostat) confirmed:
+
+- `getconfigs` returned only DHW settings for the gateway
+  (`dhw_setpoint_temperature`, `dhw_temperature_min/max`,
+  `dhw_always_on`, `rf_stats`);
+- `getreadonlydevicestate` returned `modules: []` with no errors;
+- `homesdata` contained the home, room, schedules, anticipation, therm mode,
+  temperature control mode, default duration and module topology, but **no**
+  `heating_curve_slope`, `therm_heating_algorithm`,
+  `simple_heating_algo_deadband`, `pid_algo_period` or
+  `therm_heating_type`;
+- `homestatus` contained the expected live status (boiler/eBus errors,
+  DHW enabled, pressure, WiFi/RF, firmware, room temperature/setpoint);
+- `getmeasure` returned the requested energy/boiler-runtime series.
+
+This is why the fork's heating-curve entity currently shows the WebView's
+default 2.6 with `reported_by_api=false`. The next read-only dump adds the
+parameter/path probes above and records the granted token scope, which the
+first redaction accidentally hid. If the fields remain absent with
+`read_thermostat`, the same local dump should be retried with
+`--scope all_scopes` (still read endpoints only) and with a distinctive
+heating-curve value set in the app so the value can be searched for.
+
 ## Option B — give a read-only OAuth token
 
 The Netatmo scope list used by the MiGo app includes:

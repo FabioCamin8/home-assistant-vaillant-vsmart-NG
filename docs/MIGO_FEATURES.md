@@ -339,6 +339,15 @@ Not verified:
   instance; the entity tests construct the coordinator and platforms
   directly with a real Home Assistant test instance.
 
+The first real read-only dump (redacted, SDBG/NAEbusSdbg) has now been
+reviewed: `getconfigs` returned only DHW fields, `getreadonlydevicestate`
+returned `modules: []`, and none of `heating_curve_slope`,
+`therm_heating_algorithm`, `simple_heating_algo_deadband`,
+`pid_algo_period` or `therm_heating_type` appeared in any read response.
+The heating settings entities therefore show the WebView defaults until a
+different read source or request parameter is found. See
+[MIGO_READONLY_VERIFICATION.md](MIGO_READONLY_VERIFICATION.md).
+
 If the cloud does not return `heating_curve_slope` for an account, the
 heating-curve entity mirrors the settings web app: it shows the app's
 default 2.6 when settings were loaded but the field is absent, and writes
