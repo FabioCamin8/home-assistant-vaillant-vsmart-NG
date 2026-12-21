@@ -19,6 +19,10 @@ TESTS = (
     "test_boiler_status.py",
     "test_home_targeting.py",
     "test_room_setpoint.py",
+    "test_migo_features.py",
+    "test_migo_schedule.py",
+    "test_migo_client.py",
+    "test_migo_entities.py",
 )
 
 
@@ -73,7 +77,7 @@ def main() -> None:
                 'assert import_module(f"{package}.const").DOMAIN == domain',
                 'import_module(f"{package}.config_flow")',
                 'assert config_entries.HANDLERS.get(domain) is not None',
-                'for platform in ("climate", "water_heater", "number", "select", "sensor", "switch", "websockets"):',
+                'for platform in ("climate", "water_heater", "number", "select", "sensor", "switch", "binary_sensor", "websockets"):',
                 '    import_module(f"{package}.{platform}")',
             ])],
             cwd=workspace, check=True,
