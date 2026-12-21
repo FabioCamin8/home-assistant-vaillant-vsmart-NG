@@ -50,18 +50,41 @@ _SET_ROOM_MEASURE_OFFSET_PATH = "api/setroommeasureoffset"
 _CHANGE_DEVICE_BEHAVIOR_PATH = "api/changedevicebehavior"
 _SET_STATE_PATH = "syncapi/v1/setstate"
 _SWITCH_HOME_SCHEDULE_PATH = "api/switchhomeschedule"
+_SYNC_HOME_SCHEDULE_PATH = "api/synchomeschedule"
 _API_HOST = "https://app.netatmo.net/"
 
-# Mirrors the upstream ThermostatClient's homesdata payload. The app identifier
-# is deliberately left unchanged so existing vSMART/MiGo authentication keeps
-# working exactly as before.
+# Default for the upstream Vaillant vSMART client. The native SDBG app sends
+# app_thermostat_sdbg, so the client derives that value from its client id.
 _APP_IDENTIFIER = "app_thermostat_vaillant"
+_APP_IDENTIFIER_SDBG = "app_thermostat_sdbg"
 
 _LOGGER = logging.getLogger(__name__)
 
 
+def app_identifier_for_client(client_id: str | None) -> str:
+    """Return the native app identifier for the configured OAuth client."""
+
+    if client_id and "sdbg" in client_id.lower():
+        return _APP_IDENTIFIER_SDBG
+    return _APP_IDENTIFIER
+
+
 class MigoThermostatClient(ThermostatClient):
     """ThermostatClient extended with MiGo/Vaillant settings endpoints."""
+
+    def __init__(self, client: Any, token_store: Any) -> None:
+        """Initialize the HTTP client and derive the native app id."""
+
+        super().__init__(client, token_store)
+        self._app_identifier = app_identifier_for_client(
+            getattr(token_store, "_client_id", None)
+        )
+
+    @property
+    def app_identifier(self) -> str:
+        """Return the app_identifier used by native MiGo API requests."""
+
+        return self._app_identifier
 
     async def async_get_homes_data_with_raw(self) -> tuple[list[Home], list[dict[str, Any]]]:
         """Fetch homes and return both parsed Home objects and their raw dicts.
@@ -75,8 +98,8 @@ class MigoThermostatClient(ThermostatClient):
         """
 
         data = {
-            "app_type": _APP_IDENTIFIER,
-            "app_identifier": _APP_IDENTIFIER,
+            "app_type": self.app_identifier,
+            "app_identifier": self.app_identifier,
             "sync_measurements": True,
         }
         body = await self._post(_HOMES_DATA_PATH, json=data)
@@ -303,7 +326,10 @@ class MigoThermostatClient(ThermostatClient):
             room["therm_setpoint_temperature"] = temperature
         if end_time is not None:
             room["therm_setpoint_end_time"] = end_time
-        data = {"home": {"id": home_id, "rooms": [room]}}
+        data = {
+            "app_identifier": self.app_identifier,
+            "home": {"id": home_id, "rooms": [room]},
+        }
         await self._post_checked(_SET_STATE_PATH, data)
 
     async def async_switch_home_schedule(
@@ -313,6 +339,11 @@ class MigoThermostatClient(ThermostatClient):
 
         data = {"home_id": home_id, "schedule_id": schedule_id}
         await self._post_checked(_SWITCH_HOME_SCHEDULE_PATH, data)
+
+    async def async_sync_home_schedule(self, payload: dict[str, Any]) -> None:
+        """Save an existing heating or event schedule."""
+
+        await self._post_checked(_SYNC_HOME_SCHEDULE_PATH, payload)
 
     async def async_set_heating_curve(self, device_id: str, slope: float) -> None:
         """Set the heating curve (UI 0.0-5.0, API 0-50)."""

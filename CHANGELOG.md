@@ -1,5 +1,11 @@
 # Changelog — Home Assistant Vaillant vSMART NG
 
+## 0.3.2 — Schedule save service and native app id
+
+- Add `vaillant_vsmart_ng.sync_schedule`, a service that saves/modifies an existing MiGo heating or DHW schedule using the verified `/api/synchomeschedule` payload captured from the iOS app. It accepts the read shape (`zones[].rooms_temp[]`) or the write shape (`zones[].rooms[]`), looks up the existing schedule by id or name, merges overrides and submits the payload.
+- Derive the native `app_identifier` from the OAuth client id (`na_client_android_sdbg` → `app_thermostat_sdbg`) and include it in `setstate` and schedule writes. This follows the native iOS app's request shape.
+- Add the service description, English/Italian translations and regression tests for payload conversion, lookup, registration and client request shapes.
+
 ## 0.3.1 — Detailed MiGo configuration
 
 - Read the MiGo settings WebView's per-home detailed homesdata (`home_id` + `detailed_config=true`) and merge the manual heating curve, heating type, heating algorithm, PID period and hysteresis into the module/home settings. The sparse `getconfigs` response no longer overwrites the detailed module fields.

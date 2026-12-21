@@ -223,5 +223,29 @@
                 }
             }
         }
+    },
+    "services": {
+        "sync_schedule": {
+            "name": "Sync MiGo schedule",
+            "description": "Save an existing MiGo heating or DHW schedule through the app synchomeschedule endpoint.",
+            "fields": {
+                "schedule_id": {
+                    "name": "Schedule ID",
+                    "description": "Internal id of the existing schedule."
+                },
+                "schedule_name": {
+                    "name": "Schedule name",
+                    "description": "Current name of the existing schedule."
+                },
+                "home_id": {
+                    "name": "Home ID",
+                    "description": "Optional home id when more than one home matches."
+                },
+                "schedule": {
+                    "name": "Schedule overrides",
+                    "description": "Full or partial schedule in homesdata read format (rooms_temp) or synchomeschedule write format (rooms)."
+                }
+            }
+        }
     }
 }

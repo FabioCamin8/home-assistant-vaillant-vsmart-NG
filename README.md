@@ -60,8 +60,10 @@ that do not expose the MiGo/Vaillant settings keep the upstream vSMART
 behaviour. The heating curve is the app's *Curva di riscaldamento*: UI
 0.0–5.0 in 0.1 steps, stored by the API as `slope × 10`.
 
-The major remaining app gap is schedule editing (create/modify/delete/rename)
-and account/room/installer/data management. The full per-feature gap table is
+The verified `synchomeschedule` payload is now exposed through the
+`vaillant_vsmart_ng.sync_schedule` service for editing an existing heating
+or DHW schedule. The remaining app gaps are schedule creation/deletion,
+account/room/installer management and data export. The full per-feature gap table is
 in [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md).
 
 For live validation without giving write access, run
@@ -92,7 +94,7 @@ or when the cloud does not provide a usable deadline.
 1. In HACS open **Integrations → ⋮ → Custom repositories**.
 2. Add `https://github.com/FabioCamin8/home-assistant-vaillant-vsmart-NG`
    with category **Integration**.
-3. Install **Vaillant vSMART NG MiGo** (release `v0.3.1`).
+3. Install **Vaillant vSMART NG MiGo** (release `v0.3.2`).
 4. Restart Home Assistant and add the integration with the MiGo credentials.
 
 ### HACS / Marketplace — recommended

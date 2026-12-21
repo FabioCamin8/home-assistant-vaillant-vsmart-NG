@@ -223,5 +223,29 @@
                 }
             }
         }
+    },
+    "services": {
+        "sync_schedule": {
+            "name": "Sincronizza programma MiGo",
+            "description": "Salva un programma di riscaldamento o ACS MiGo esistente tramite l'endpoint synchomeschedule dell'app.",
+            "fields": {
+                "schedule_id": {
+                    "name": "ID programma",
+                    "description": "ID interno del programma esistente."
+                },
+                "schedule_name": {
+                    "name": "Nome programma",
+                    "description": "Nome attuale del programma esistente."
+                },
+                "home_id": {
+                    "name": "ID casa",
+                    "description": "ID casa facoltativo se più case corrispondono."
+                },
+                "schedule": {
+                    "name": "Modifiche programma",
+                    "description": "Programma completo o parziale in formato di lettura homesdata (rooms_temp) o scrittura synchomeschedule (rooms)."
+                }
+            }
+        }
     }
 }

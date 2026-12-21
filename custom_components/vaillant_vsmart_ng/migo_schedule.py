@@ -145,3 +145,111 @@ def zone_dhw_enabled(
         return None
     value = module.get("dhw_enabled")
     return value if isinstance(value, bool) else None
+
+
+def _normalize_room(room: Mapping[str, Any]) -> dict[str, Any]:
+    """Convert a read-model room record to the synchomeschedule room shape."""
+
+    result = {
+        key: value
+        for key, value in room.items()
+        if key not in ("room_id", "temp")
+    }
+    if "id" not in result and "room_id" in room:
+        result["id"] = room["room_id"]
+    if (
+        "therm_setpoint_temperature" not in result
+        and "temp" in room
+    ):
+        result["therm_setpoint_temperature"] = room["temp"]
+    return result
+
+
+def _normalize_zone(zone: Mapping[str, Any]) -> dict[str, Any]:
+    """Convert a read-model zone to the synchomeschedule zone shape."""
+
+    result = {
+        key: value
+        for key, value in zone.items()
+        if key not in ("rooms", "rooms_temp")
+    }
+    rooms = zone.get("rooms")
+    normalized = [
+        _normalize_room(room)
+        for room in rooms
+        if isinstance(room, Mapping)
+    ] if isinstance(rooms, list) else []
+    if not normalized:
+        rooms_temp = zone.get("rooms_temp")
+        if isinstance(rooms_temp, list):
+            for room in rooms_temp:
+                if not isinstance(room, Mapping):
+                    continue
+                normalized.append(
+                    {
+                        key: value
+                        for key, value in (
+                            ("id", room.get("room_id")),
+                            (
+                                "therm_setpoint_temperature",
+                                room.get("temp"),
+                            ),
+                        )
+                        if value is not None
+                    }
+                )
+    result["rooms"] = normalized
+    return result
+
+
+def build_sync_schedule_payload(
+    schedule: Mapping[str, Any],
+    *,
+    home_id: str,
+    app_identifier: str,
+    schedule_id: str | None = None,
+) -> dict[str, Any]:
+    """Build the verified POST /api/synchomeschedule payload.
+
+    The read model uses zones[].rooms_temp[] with room_id/temp; the write
+    model uses zones[].rooms[] with id/therm_setpoint_temperature. Both
+    shapes are accepted here.
+    """
+
+    target_id = (
+        schedule_id
+        or schedule.get("schedule_id")
+        or schedule.get("id")
+    )
+    if target_id is None:
+        raise ValueError("A schedule id is required")
+
+    zones = schedule.get("zones")
+    normalized_zones = (
+        [
+            _normalize_zone(zone)
+            for zone in zones
+            if isinstance(zone, Mapping)
+        ]
+        if isinstance(zones, list)
+        else []
+    )
+    payload: dict[str, Any] = {
+        "default": bool(schedule.get("default", False)),
+        "name": str(schedule.get("name") or ""),
+        "zones": normalized_zones,
+        "timetable": schedule.get("timetable", []),
+        "selected": bool(schedule.get("selected", False)),
+        "schedule_type": schedule.get("schedule_type")
+        or schedule.get("type")
+        or "therm",
+        "schedule_id": str(target_id),
+        "app_identifier": app_identifier,
+        "home_id": home_id,
+        "timetable_sunset": schedule.get("timetable_sunset", []),
+        "timetable_sunrise": schedule.get("timetable_sunrise", []),
+    }
+    for key in ("hg_temp", "away_temp"):
+        if key in schedule:
+            payload[key] = schedule[key]
+    return payload

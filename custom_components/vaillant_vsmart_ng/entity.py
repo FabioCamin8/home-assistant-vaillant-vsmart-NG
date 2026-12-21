@@ -260,6 +260,12 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
 
         self._client = client
 
+    @property
+    def client(self) -> ThermostatClient:
+        """Return the API client."""
+
+        return self._client
+
     async def _update_method(self) -> VaillantData:
         """Fetch data from API endpoint.
 

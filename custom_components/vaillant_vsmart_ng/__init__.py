@@ -20,6 +20,7 @@ from .const import (
 from .devices import async_register_gateways
 from .entity import VaillantCoordinator
 from .migo_client import MigoThermostatClient
+from .services import async_register_services
 
 from .websockets import async_register_websockets
 
@@ -33,6 +34,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.data.setdefault(DOMAIN, {})
 
     await async_register_websockets(hass)
+    await async_register_services(hass)
 
     return True
 

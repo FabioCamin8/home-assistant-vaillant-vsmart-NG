@@ -91,3 +91,118 @@ def test_zone_dhw_enabled():
     assert module.zone_dhw_enabled(schedule, "gateway", 0) is True
     assert module.zone_dhw_enabled(schedule, "unknown", 0) is None
     assert module.zone_dhw_enabled({"timetable": [], "zones": []}, "gateway", 0) is None
+
+
+def test_build_sync_schedule_payload_converts_rooms_temp():
+    """The verified sync payload uses rooms, not rooms_temp."""
+
+    schedule = {
+        "id": "schedule",
+        "type": "therm",
+        "name": "Winter",
+        "selected": True,
+        "default": False,
+        "away_temp": 18,
+        "hg_temp": 7,
+        "zones": [
+            {
+                "id": "zone",
+                "name": "Night",
+                "type": 1,
+                "rooms_temp": [
+                    {"room_id": "room", "temp": 17}
+                ],
+                "modules": [],
+            }
+        ],
+        "timetable": [{"zone_id": "zone", "m_offset": 0}],
+    }
+
+    payload = module.build_sync_schedule_payload(
+        schedule,
+        home_id="home",
+        app_identifier="app_thermostat_sdbg",
+    )
+
+    assert payload["schedule_id"] == "schedule"
+    assert payload["schedule_type"] == "therm"
+    assert payload["home_id"] == "home"
+    assert payload["app_identifier"] == "app_thermostat_sdbg"
+    assert payload["name"] == "Winter"
+    assert payload["selected"] is True
+    assert payload["default"] is False
+    assert payload["away_temp"] == 18
+    assert payload["hg_temp"] == 7
+    assert payload["zones"] == [
+        {
+            "id": "zone",
+            "name": "Night",
+            "type": 1,
+            "modules": [],
+            "rooms": [
+                {
+                    "id": "room",
+                    "therm_setpoint_temperature": 17,
+                }
+            ],
+        }
+    ]
+    assert "rooms_temp" not in payload["zones"][0]
+    assert payload["timetable"] == [{"zone_id": "zone", "m_offset": 0}]
+    assert payload["timetable_sunset"] == []
+    assert payload["timetable_sunrise"] == []
+
+
+def test_build_sync_schedule_payload_prefers_existing_rooms():
+    """A read zone with both rooms and rooms_temp reuses rooms."""
+
+    schedule = {
+        "id": "schedule",
+        "type": "therm",
+        "zones": [
+            {
+                "id": "zone",
+                "type": 0,
+                "rooms": [
+                    {
+                        "id": "room",
+                        "therm_setpoint_temperature": 20,
+                    }
+                ],
+                "rooms_temp": [
+                    {"room_id": "room", "temp": 18}
+                ],
+            }
+        ],
+        "timetable": [],
+    }
+
+    payload = module.build_sync_schedule_payload(
+        schedule,
+        home_id="home",
+        app_identifier="app_thermostat_sdbg",
+        schedule_id="override",
+    )
+
+    assert payload["schedule_id"] == "override"
+    assert payload["zones"][0]["rooms"] == [
+        {
+            "id": "room",
+            "therm_setpoint_temperature": 20,
+        }
+    ]
+
+
+def test_build_sync_schedule_payload_requires_id():
+    """Without a target id the service cannot build a sync payload."""
+
+    try:
+        module.build_sync_schedule_payload(
+            {"zones": []},
+            home_id="home",
+            app_identifier="app_thermostat_sdbg",
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected ValueError")

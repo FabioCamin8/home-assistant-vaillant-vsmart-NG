@@ -10,6 +10,11 @@ A WQ Files backup of the iPhone app data container for
 - Native app type: `app_thermostat_sdbg`
 - The native iOS requests use POST JSON, not the WebView's GET requests.
 
+> Implementation status (v0.3.2): the verified schedule-save payload is
+> exposed through `vaillant_vsmart_ng.sync_schedule`; the native app id is
+> derived from the OAuth client id and included in `setstate` and schedule
+> writes. Create/delete/rename schedule payloads are still needed.
+
 The backup contains the app's native URL cache
 (`Library/Caches/com.vaillantgroup.migo.thermostat/Cache.db`) with eight
 recent responses. It also contains preferences, WebKit statistics and
@@ -94,8 +99,7 @@ show the `createnewhomeschedule`, `renamehomeschedule` or
 
 - `POST /syncapi/v1/setstate` includes
   `"app_identifier": "app_thermostat_sdbg"` in addition to the
-  `home`/`rooms` object. The Android-derived client currently sends the
-  endpoint without that top-level field.
+  `home`/`rooms` object. This field is now included by the MiGo client.
 - `POST /api/gethomemeasure` takes
   `{"date_begin": ..., "date_end": ..., "scale": "6hours", "home":
   {"id": "...", "modules": [{"type": ["sum_boiler_on"], "bridge": "...",
@@ -118,9 +122,8 @@ show the `createnewhomeschedule`, `renamehomeschedule` or
 
 ## Next steps
 
-1. Implement a schedule-save method using the verified
-   `/api/synchomeschedule` payload, including the translation from
-   `rooms_temp` to `rooms` and the current `schedule_id`/`home_id`.
+1. Implemented in v0.3.2 via the `sync_schedule` service, including the
+   `rooms_temp` to `rooms` translation and current `schedule_id`/`home_id`.
 2. Capture create/rename/delete schedule payloads by performing those
    actions on a disposable schedule in the iOS app and re-exporting the app
    data (or capturing the network).

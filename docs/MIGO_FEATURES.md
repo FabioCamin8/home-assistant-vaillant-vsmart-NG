@@ -6,7 +6,7 @@ documents the MiGo-specific additions in this fork of
 [home-assistant-vaillant-vsmart-NG](https://github.com/LEOSCHUMY/home-assistant-vaillant-vsmart-NG).
 
 Fork: [FabioCamin8/home-assistant-vaillant-vsmart-NG](https://github.com/FabioCamin8/home-assistant-vaillant-vsmart-NG)
-(release `v0.3.1`).
+(release `v0.3.2`).
 
 ## Method
 
@@ -218,7 +218,7 @@ verified against a live account.
 | Quick actions | Normal, Away, DHW only, Frost guard, Boost | Covered (climate presets; Away switch; water-heater operation modes; Boost = 30 °C for 60 min) |
 | Away return time | Away until a date/time | Covered (`datetime` entity when the HA version has the platform) |
 | Schedule selection | Select the active heating schedule | Covered by the MiGo schedule select (the upstream schedule switches remain) |
-| Schedule editing | Create/modify/delete/rename heating and DHW schedules | **Not implemented** as entities; the app remains the editor. Current scheduled DHW state is exposed as a binary sensor |
+| Schedule editing | Create/modify/delete/rename heating and DHW schedules | **Modify** covered by the `sync_schedule` service using the verified `synchomeschedule` payload. Create/delete/rename endpoints remain unimplemented; current scheduled DHW state is exposed as a binary sensor |
 | Diagnostics | Boiler error, eBus error, maintenance, low water pressure, internal error, boiler status, gateway/thermostat reachability, boiler quick-action mode | Covered (binary sensors/sensor) |
 | Room/diagnostic values | Room temperature, room humidity, outdoor temperature, water pressure, battery percent/state, WiFi/RF signal, firmware | Covered (sensors) |
 | Measurements | Gas/electric heating and hot-water energy, boiler runtime, heating power request | Covered (existing sensors + live `heating_power_request` sensor) |
@@ -232,9 +232,46 @@ verified against a live account.
 
 The remaining rows are not blockages for the heating-curve fix. They are
 management, account, installer, or schedule-editor capabilities. Schedule
-writes and room/user management are intentionally left out until they can be
-validated against a live account because a wrong payload can corrupt schedules
-or device placement.
+modification uses the verified iOS schedule payload; schedule
+creation/deletion/rename and room/user management remain out until their
+payloads are captured because a wrong payload can corrupt schedules or device
+placement.
+
+## Schedule save service
+
+`vaillant_vsmart_ng.sync_schedule` saves an existing heating or DHW schedule
+with the payload verified from the iOS app cache:
+
+```yaml
+service: vaillant_vsmart_ng.sync_schedule
+data:
+  schedule_id: "<existing schedule id>"
+  schedule:
+    name: "New name"
+    away_temp: 18
+    zones:
+      - id: "<zone id>"
+        name: "Night"
+        type: 1
+        rooms:
+          - id: "<room id>"
+            therm_setpoint_temperature: 17
+    timetable:
+      - zone_id: "<zone id>"
+        m_offset: 0
+```
+
+The service also accepts the `homesdata` read shape with
+`zones[].rooms_temp[]` using `room_id`/`temp`; it converts that to the write
+shape automatically. If `schedule` is omitted the current schedule is resent.
+`schedule_name` can be used instead of `schedule_id`; `home_id` disambiguates
+multiple homes. The service fills `schedule_id`, `home_id` and the native
+`app_identifier` (for an SDBG client, `app_thermostat_sdbg`). It refreshes the
+coordinator after the write.
+
+This covers modification of an existing schedule. The create, delete and
+dedicated rename endpoints are still not implemented; the save payload
+includes the name, but the app's separate rename endpoint was not captured.
 
 ## Fork additions
 
@@ -243,8 +280,8 @@ New/changed files:
 | File | Change |
 | --- | --- |
 | `migo_features.py` | Pure conversions, field readers and room-value mapping |
-| `migo_schedule.py` | Event/DHW schedule timetable resolution helpers |
-| `migo_client.py` | `MigoThermostatClient` with settings, quick-action, schedule-switch and raw-status methods |
+| `migo_schedule.py` | Event/DHW timetable helpers and the verified `synchomeschedule` payload builder |
+| `migo_client.py` | `MigoThermostatClient` with settings, quick-action, schedule-save, schedule-switch and raw-status methods |
 | `entity.py` | Merges homesdata/getconfigs/readonly-state/homestatus module and room records; stores room modes, humidities and boiler quick-action modes |
 | `number.py` | Heating curve, hysteresis, PID period, DHW setpoint, room temperature offset |
 | `select.py` | Heating type, heating algorithm, DHW storage mode, active heating schedule, relay polarity |
@@ -255,10 +292,12 @@ New/changed files:
 | `datetime.py` | Away return time (loaded only when the HA version has the datetime platform) |
 | `climate.py` | MiGo quick-action presets, HVAC OFF, boost, Away, DHW-only and frost-guard writes |
 | `water_heater.py` | MiGo DHW setpoint read/write and quick-action operation modes; legacy vSMART paths retained |
+| `services.py` | `sync_schedule` service handler and schedule lookup |
+| `services.yaml` | Service fields/descriptions for the Home Assistant UI |
 | `const.py` | Registers binary_sensor, button and conditional datetime platforms |
-| `translations/en.json`, `translations/it.json` | New entity names/states |
+| `translations/en.json`, `translations/it.json` | New entity names/states and service descriptions |
 | `scripts/migo_readonly_dump.py` | Redacted read-only account dump helper |
-| `tests/test_migo_features.py`, `tests/test_migo_client.py`, `tests/test_migo_entities.py`, `tests/test_migo_schedule.py`, `tests/test_readonly_dump.py` | Regression tests for conversions, request shapes, settings/status merges, quick-action writes, schedule resolution, entity/platform registration and the read-only dump |
+| `tests/test_migo_features.py`, `tests/test_migo_client.py`, `tests/test_migo_entities.py`, `tests/test_migo_schedule.py`, `tests/test_migo_services.py`, `tests/test_readonly_dump.py` | Regression tests for conversions, request shapes, settings/status merges, quick-action and schedule writes, schedule resolution, service lookup, entity/platform registration and the read-only dump |
 
 ### Read flow
 
@@ -302,7 +341,7 @@ Ran in this workspace:
 - `python -m py_compile` over the integration.
 - `ruff check custom_components/vaillant_vsmart_ng` — all checks passed.
 - `pytest` under Home Assistant 2025.12.5 (Python 3.13) for the new tests and
-  the maintainable existing tests — 163 passed. The new files alone are 54
+  the maintainable existing tests — 172 passed. The new files alone are 63
   tests; the additional entity/platform tests exercise Home Assistant
   `CoordinatorEntity` and platform registration without a real cloud account.
 - Four legacy test modules (`test_api.py`, `test_config_flow.py`,
@@ -321,9 +360,10 @@ Not verified:
   and `setstate` room modes) use the shapes documented by the settings web
   app and the `ha-migo-netatmo` reference, but were not exercised against a
   live boiler from this workspace.
-- The active-schedule select uses `api/switchhomeschedule`. The native app
-  also has `api/deletehomeschedule`/`api/renamehomeschedule`; schedule editing
-  was intentionally left out because its payloads could not be verified live.
+- The active-schedule select uses `api/switchhomeschedule`. Schedule
+  modification now uses the verified `synchomeschedule` payload from the iOS
+  app cache; the separate create/delete/rename payloads were not captured and
+  remain unimplemented.
 - The diagnostic sensor fields (`boiler_error`, `ebus_error`,
   `water_pressure`, `wifi_strength`, `rf_strength`, `firmware_revision`,
   `behavior`) depend on the account/device exposing them in homesdata,

@@ -1,0 +1,34 @@
+sync_schedule:
+  name: Sync MiGo schedule
+  description: >-
+    Save an existing MiGo heating or DHW schedule through the app's
+    synchomeschedule endpoint. Use schedule_id or schedule_name to select the
+    existing schedule and schedule to override its fields.
+  fields:
+    schedule_id:
+      name: Schedule ID
+      description: Internal id of the existing schedule.
+      required: false
+      selector:
+        text:
+    schedule_name:
+      name: Schedule name
+      description: Current name of the existing schedule.
+      required: false
+      selector:
+        text:
+    home_id:
+      name: Home ID
+      description: Optional home id when more than one home matches.
+      required: false
+      selector:
+        text:
+    schedule:
+      name: Schedule overrides
+      description: >-
+        A full or partial schedule in homesdata read format (rooms_temp) or
+        synchomeschedule write format (rooms). The service fills home_id,
+        schedule_id and app_identifier automatically.
+      required: false
+      selector:
+        object:

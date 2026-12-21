@@ -473,6 +473,7 @@ async def test_quick_action_payloads():
             "syncapi/v1/setstate",
             None,
             {
+                "app_identifier": "app_thermostat_vaillant",
                 "home": {
                     "id": "home",
                     "rooms": [
@@ -492,6 +493,41 @@ async def test_quick_action_payloads():
             {"home_id": "home", "schedule_id": "schedule"},
         ),
     ]
+
+
+async def test_sdbg_app_identifier_and_schedule_sync():
+    """The SDBG app identifier is derived and schedule sync uses _post_checked."""
+
+    client = FakeClient()
+    client._app_identifier = "app_thermostat_sdbg"
+    payload = {
+        "schedule_id": "schedule",
+        "schedule_type": "therm",
+        "name": "Winter",
+        "zones": [],
+        "timetable": [],
+        "home_id": "home",
+        "app_identifier": "app_thermostat_sdbg",
+    }
+    try:
+        assert client.app_identifier == "app_thermostat_sdbg"
+        await client.async_sync_home_schedule(payload)
+    finally:
+        await _close(client)
+
+    assert client.calls[-1] == ("api/synchomeschedule", None, payload)
+
+
+def test_app_identifier_mapping():
+    """The SDBG client id selects the native SDBG app identifier."""
+
+    assert migo_client.app_identifier_for_client(
+        "na_client_android_sdbg"
+    ) == "app_thermostat_sdbg"
+    assert migo_client.app_identifier_for_client(
+        "na_client_android_vaillant"
+    ) == "app_thermostat_vaillant"
+    assert migo_client.app_identifier_for_client(None) == "app_thermostat_vaillant"
 
 
 class FallbackClient(FakeClient):
