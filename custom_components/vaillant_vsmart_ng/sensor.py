@@ -16,6 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, SUPPORTED_ENERGY_MEASUREMENT_TYPES, SUPPORTED_DURATION_MEASUREMENT_TYPES
 from .entity import VaillantCoordinator, VaillantDeviceEntity, VaillantModuleEntity, VaillantMeasurementEntity
+from .migo_features import HEATING_POWER_REQUEST
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -46,6 +47,11 @@ async def async_setup_entry(
         for device in coordinator.data.devices.values()
         for module in device.modules
         for measurement_type in SUPPORTED_DURATION_MEASUREMENT_TYPES
+    ] + [
+        VaillantHeatingPowerRequestSensor(coordinator, device.id, module.id)
+        for device in coordinator.data.devices.values()
+        for module in device.modules
+        if getattr(module, "type", None) == "NAThermVaillant"
     ]
 
     async_add_devices(new_devices)
@@ -121,6 +127,40 @@ class VaillantBatterySensor(VaillantModuleEntity, SensorEntity):
     @property
     def native_unit_of_measurement(self) -> str:
         """Return unit of measurement for the battery level."""
+
+        return PERCENTAGE
+
+
+class VaillantHeatingPowerRequestSensor(VaillantModuleEntity, SensorEntity):
+    """Current heating power request reported by the MiGo app (0-100%)."""
+
+    @property
+    def translation_key(self) -> str:
+        """Return the translation key."""
+
+        return HEATING_POWER_REQUEST
+
+    @property
+    def entity_category(self) -> EntityCategory:
+        """Return the entity category."""
+
+        return EntityCategory.DIAGNOSTIC
+
+    @property
+    def state_class(self) -> SensorStateClass:
+        """Return the state class."""
+
+        return SensorStateClass.MEASUREMENT
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the current heating power request."""
+
+        return self.coordinator.data.heating_power_requests.get(self._module_id)
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        """Return the unit of measurement."""
 
         return PERCENTAGE
 

@@ -1,5 +1,12 @@
 # Changelog — Home Assistant Vaillant vSMART NG
 
+## Unreleased — MiGo settings
+
+- Read the Vaillant settings API used by the MiGo app's settings WebView (`getconfigs` and `getreadonlydevicestate`) and expose the missing controls: heating curve, heating type, heating algorithm, hysteresis, PID minimum heating time, DHW setpoint, DHW storage, DHW always-on, heating anticipation, default manual-setpoint duration and per-room temperature offset.
+- Add a reset-heating-curve button and a live `heating_power_request` sensor (0–100 %).
+- Keep all MiGo settings reads/writes optional: an unsupported endpoint is logged at debug level and does not affect the existing thermostat, room temperature, boiler status or energy entities.
+- Add tests for the settings conversions, request shapes, coordinator merge and Home Assistant entity registration. See [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md).
+
 ## 0.2.2 — Manual setpoint end time
 
 - Expose the cloud-reported end of a manual temperature override as the climate entity's `setpoint_end_time` attribute in ISO 8601 UTC. The value is `None` when the schedule is active or the deadline is unavailable.

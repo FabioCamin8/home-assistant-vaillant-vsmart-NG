@@ -1,0 +1,314 @@
+"""Tests for the MiGo client extensions, using captured request shapes."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+import types
+from pathlib import Path
+
+from httpx import AsyncClient
+from vaillant_netatmo_api_ng import TokenStore
+
+
+def _load_modules():
+    """Load the integration's MiGo modules without importing Home Assistant."""
+
+    package_name = "vaillant_migo_testpkg"
+    if package_name in sys.modules:
+        return sys.modules[package_name].migo_client
+
+    package_dir = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "vaillant_vsmart_ng"
+    )
+    package = types.ModuleType(package_name)
+    package.__path__ = [str(package_dir)]
+    sys.modules[package_name] = package
+    modules = {}
+    for name in ("migo_features", "migo_client"):
+        spec = importlib.util.spec_from_file_location(
+            f"{package_name}.{name}", package_dir / f"{name}.py"
+        )
+        loaded = importlib.util.module_from_spec(spec)
+        sys.modules[f"{package_name}.{name}"] = loaded
+        spec.loader.exec_module(loaded)
+        modules[name] = loaded
+    package.migo_client = modules["migo_client"]
+    return modules["migo_client"]
+
+
+migo_client = _load_modules()
+MigoThermostatClient = migo_client.MigoThermostatClient
+
+
+class FakeClient(MigoThermostatClient):
+    """MiGo client whose transport is replaced by a call recorder."""
+
+    def __init__(self, responses=None):
+        """Initialize with no real HTTP transport."""
+
+        super().__init__(
+            AsyncClient(trust_env=False),
+            TokenStore("client", "secret", None, None),
+        )
+        self.calls = []
+        self.responses = responses or {}
+
+    async def _post(self, path, data=None, json=None):
+        """Record a call and return the canned response."""
+
+        self.calls.append((path, data, json))
+        return self.responses.get(path, {"status": "ok", "body": {}})
+
+
+async def _close(client):
+    """Close the helper HTTP client."""
+
+    await client._client.aclose()
+
+
+async def test_heating_curve_payloads():
+    """Heating curve uses slope x10; reset uses the app's reset flag."""
+
+    client = FakeClient()
+    try:
+        await client.async_set_heating_curve("device", 2.6)
+        await client.async_reset_heating_curve("device")
+    finally:
+        await _close(client)
+
+    assert client.calls == [
+        ("api/changeheatingcurve", None, {"device_id": "device", "slope": 26}),
+        ("api/changeheatingcurve", None, {"device_id": "device", "reset": True}),
+    ]
+
+
+async def test_hysteresis_and_pid_payloads():
+    """Hysteresis and PID period use the settings web app's conversions."""
+
+    client = FakeClient()
+    try:
+        await client.async_set_hysteresis("device", 0.4)
+        await client.async_set_pid_period("device", 7)
+        await client.async_set_heating_algorithm("device", "pid_algo")
+        await client.async_set_heating_type("device", "radiator")
+    finally:
+        await _close(client)
+
+    assert client.calls == [
+        (
+            "api/changeheatingalgo",
+            None,
+            {
+                "device_id": "device",
+                "algo_type": "simple_algo",
+                "algo_params": {"high_deadband": 3},
+            },
+        ),
+        ("api/changepidperiod", None, {"device_id": "device", "period": 50}),
+        (
+            "api/changeheatingalgo",
+            None,
+            {"device_id": "device", "algo_type": "pid_algo"},
+        ),
+        (
+            "api/setheatingsystem",
+            None,
+            {"device_id": "device", "heating_type": "radiator"},
+        ),
+    ]
+
+
+async def test_dhw_uses_setconfigs_with_root_home_id():
+    """The live-captured setconfigs shape is preserved."""
+
+    client = FakeClient()
+    try:
+        await client.async_set_dhw_temperature("home", "gateway", 55)
+        await client.async_set_dhw_always_on("home", "gateway", True)
+        await client.async_set_dhw_control("home", "gateway", "water_tank")
+    finally:
+        await _close(client)
+
+    assert client.calls == [
+        (
+            "syncapi/v1/setconfigs",
+            None,
+            {
+                "home_id": "home",
+                "home": {
+                    "modules": [
+                        {"id": "gateway", "dhw_setpoint_temperature": 55}
+                    ]
+                },
+            },
+        ),
+        (
+            "syncapi/v1/setconfigs",
+            None,
+            {
+                "home_id": "home",
+                "home": {"modules": [{"id": "gateway", "dhw_always_on": True}]},
+            },
+        ),
+        (
+            "api/sethomedata",
+            None,
+            {
+                "home": {
+                    "id": "home",
+                    "modules": [{"id": "gateway", "dhw_control": "water_tank"}],
+                }
+            },
+        ),
+    ]
+
+
+async def test_home_level_and_room_settings_payloads():
+    """Anticipation, default duration and room offset use their captured paths."""
+
+    client = FakeClient()
+    try:
+        await client.async_set_anticipation("home", True)
+        await client.async_set_default_setpoint_duration("home", 180)
+        await client.async_set_room_temperature_offset("home", "room", -1.5)
+    finally:
+        await _close(client)
+
+    assert client.calls == [
+        ("api/sethomedata", None, {"home": {"id": "home", "anticipation": True}}),
+        (
+            "api/sethomedata",
+            None,
+            {"home": {"id": "home", "therm_setpoint_default_duration": 180}},
+        ),
+        (
+            "api/setroommeasureoffset",
+            None,
+            [
+                {
+                    "room_id": "room",
+                    "home_id": "home",
+                    "data_type": "temperature",
+                    "device_type": "NAVaillant",
+                    "offset": -1.5,
+                }
+            ],
+        ),
+    ]
+
+
+async def test_get_configs_and_readonly_states_unwrap_body():
+    """Both settings sources merge at the coordinator, not in the client."""
+
+    client = FakeClient(
+        {
+            "syncapi/v1/getconfigs": {
+                "status": "ok",
+                "body": {"home": {"id": "home", "modules": []}},
+            },
+            "syncapi/v1/getreadonlydevicestate": {
+                "status": "ok",
+                "body": {"modules": [{"id": "gateway"}]},
+            },
+        }
+    )
+    try:
+        config = await client.async_get_home_config("home")
+        states = await client.async_get_readonly_device_states()
+    finally:
+        await _close(client)
+
+    assert config == {"home": {"id": "home", "modules": []}}
+    assert states == [{"id": "gateway"}]
+    assert client.calls == [
+        ("syncapi/v1/getconfigs", None, {"home_id": "home"}),
+        ("syncapi/v1/getreadonlydevicestate", None, {}),
+    ]
+
+
+async def test_logical_errors_raise():
+    """A write whose 200 response has an errors list must not look successful."""
+
+    client = FakeClient(
+        {"api/changeheatingcurve": {"status": "ok", "body": {"errors": ["bad"]}}}
+    )
+    try:
+        try:
+            await client.async_set_heating_curve("device", 2.6)
+        except Exception as err:  # noqa: BLE001
+            assert type(err).__name__ == "NonOkResponseException"
+        else:
+            raise AssertionError("expected NonOkResponseException")
+    finally:
+        await _close(client)
+
+
+async def test_homes_snapshot_keeps_home_level_settings():
+    """Raw homesdata keeps fields the upstream Home model discards."""
+
+    client = FakeClient(
+        {
+            "api/homesdata": {
+                "status": "ok",
+                "body": {
+                    "homes": [
+                        {
+                            "id": "home",
+                            "name": "Home",
+                            "rooms": [{"id": "room", "name": "Living"}],
+                            "anticipation": True,
+                            "therm_heating_type": "radiator",
+                            "therm_setpoint_default_duration": 120,
+                        }
+                    ]
+                },
+            }
+        }
+    )
+    try:
+        homes, raw_homes = await client.async_get_homes_data_with_raw()
+    finally:
+        await _close(client)
+
+    assert [home.id for home in homes] == ["home"]
+    assert raw_homes[0]["anticipation"] is True
+    assert raw_homes[0]["therm_heating_type"] == "radiator"
+    assert raw_homes[0]["therm_setpoint_default_duration"] == 120
+
+
+async def test_homestatus_extracts_heating_power_request():
+    """The same homestatus response yields the validated snapshot and power."""
+
+    client = FakeClient(
+        {
+            "syncapi/v1/homestatus": {
+                "status": "ok",
+                "body": {
+                    "home": {
+                        "id": "home",
+                        "rooms": [
+                            {
+                                "id": "room",
+                                "therm_measured_temperature": 20.5,
+                                "therm_setpoint_temperature": 21.0,
+                                "therm_setpoint_mode": "manual",
+                                "heating_power_request": 37,
+                                "reachable": True,
+                            }
+                        ],
+                        "modules": [],
+                    }
+                },
+            }
+        }
+    )
+    try:
+        snapshot, power = await client.async_get_home_status_with_power("home")
+    finally:
+        await _close(client)
+
+    assert snapshot.rooms["room"].measured_temperature == 20.5
+    assert power == {"room": 37.0}

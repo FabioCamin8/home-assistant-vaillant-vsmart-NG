@@ -1,0 +1,145 @@
+{
+    "config": {
+        "step": {
+            "user": {
+                "description": "Se stai configurando il componente per la prima volta e hai bisogno di indicazioni, consulta la [pagina community]({community_url}). Lì trovi come recuperare client ID e client secret.",
+                "data": {
+                    "client_id": "Client ID",
+                    "client_secret": "Client secret",
+                    "username": "Nome utente",
+                    "password": "Password",
+                    "user_prefix": "Prefisso utente",
+                    "app_version": "Versione app"
+                }
+            },
+            "reauth": {
+                "description": "I token usati dal componente sono scaduti e devi autenticarti nuovamente con l'API. Le credenziali non vengono salvate, quindi inseriscile di nuovo.",
+                "data": {
+                    "client_id": "Client ID",
+                    "client_secret": "Client secret",
+                    "username": "Nome utente",
+                    "password": "Password",
+                    "user_prefix": "Prefisso utente",
+                    "app_version": "Versione app"
+                }
+            }
+        },
+        "error": {
+            "invalid_auth": "Autenticazione non valida",
+            "cannot_connect": "Connessione fallita",
+            "unknown": "Errore imprevisto"
+        },
+        "abort": {
+            "reauth_successful": "Nuova autenticazione riuscita",
+            "already_in_progress": "Configurazione già in corso",
+            "already_configured": "Account già configurato"
+        }
+    },
+    "entity": {
+        "number": {
+            "default_setpoint_duration": {
+                "name": "Durata setpoint manuale"
+            },
+            "heating_curve": {
+                "name": "Curva di riscaldamento"
+            },
+            "hysteresis": {
+                "name": "Soglia isteresi"
+            },
+            "pid_period": {
+                "name": "Tempo minimo di riscaldamento PID"
+            },
+            "dhw_setpoint": {
+                "name": "Temperatura acqua calda sanitaria"
+            }
+        },
+        "select": {
+            "heating_type": {
+                "name": "Tipo di riscaldamento",
+                "state": {
+                    "radiator": "Radiatori",
+                    "subfloor": "Pannelli radianti",
+                    "unknown": "Sconosciuto"
+                }
+            },
+            "heating_algorithm": {
+                "name": "Algoritmo di riscaldamento",
+                "state": {
+                    "simple_algo": "Isteresi",
+                    "pid_algo": "Avanzato (PID)"
+                }
+            },
+            "dhw_control": {
+                "name": "Modalità accumulo ACS",
+                "state": {
+                    "water_tank": "Bollitore",
+                    "instantaneous": "Istantanea"
+                }
+            }
+        },
+        "button": {
+            "reset_heating_curve": {
+                "name": "Resetta curva di riscaldamento"
+            }
+        },
+        "sensor": {
+            "outdoor_temperature": {
+                "name": "Temperatura esterna"
+            },
+            "sum_boiler_on": {
+                "name": "Funzionamento giornaliero caldaia"
+            },
+            "sum_energy_gaz_heating": {
+                "name": "Energia gas riscaldamento"
+            },
+            "sum_energy_gaz_hot_water": {
+                "name": "Energia gas acqua calda"
+            },
+            "sum_energy_elec_heating": {
+                "name": "Energia elettrica riscaldamento"
+            },
+            "sum_energy_elec_hot_water": {
+                "name": "Energia elettrica acqua calda"
+            },
+            "heating_power_request": {
+                "name": "Richiesta di potenza di riscaldamento"
+            }
+        },
+        "switch": {
+            "hwb": {
+                "name": "Boost acqua calda sanitaria"
+            },
+            "anticipation": {
+                "name": "Anticipazione riscaldamento"
+            },
+            "dhw_always_on": {
+                "name": "ACS sempre attiva"
+            }
+        },
+        "water_heater": {
+            "vaillant": {
+                "state": {
+                    "heating": "Riscaldamento",
+                    "hot_water_only": "Solo acqua calda",
+                    "stand_by": "Standby"
+                },
+                "state_attributes": {
+                    "operation_list": {
+                        "state": {
+                            "heating": "Riscaldamento",
+                            "hot_water_only": "Solo acqua calda",
+                            "stand_by": "Standby"
+                        }
+                    },
+                    "operation_mode": {
+                        "state": {
+                            "heating": "Riscaldamento",
+                            "hot_water_only": "Solo acqua calda",
+                            "stand_by": "Standby"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -37,6 +37,28 @@ Additional improvements include:
 
 Polling occurs approximately every five minutes. Available entities and controls depend on your equipment and API capabilities.
 
+### MiGo / Vaillant settings (this fork)
+
+This fork reads the Vaillant settings API used by the MiGo app's settings
+WebView (`getconfigs` + `getreadonlydevicestate`) and adds the missing
+controls:
+
+| Platform | Added entities |
+| --- | --- |
+| Number | Heating curve, hysteresis threshold, PID minimum heating time, DHW setpoint, per-room temperature offset |
+| Select | Heating type, heating algorithm, DHW storage mode |
+| Switch | Heating anticipation, DHW always on |
+| Button | Reset heating curve |
+| Sensor | Live heating power request (0–100 %) per thermostat |
+
+The entities are created only when those endpoints return data, so accounts
+that do not expose the MiGo/Vaillant settings keep the upstream vSMART
+behaviour. The heating curve is the app's *Curva di riscaldamento*: UI
+0.0–5.0 in 0.1 steps, stored by the API as `slope × 10`.
+
+See [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md) for the decompiled endpoint
+inventory, the settings field mapping and the verification status.
+
 ### Manual setpoint end time
 
 Starting with version `0.2.2`, the climate entity exposes `setpoint_end_time`

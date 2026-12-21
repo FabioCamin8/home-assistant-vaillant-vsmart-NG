@@ -39,6 +39,47 @@
         "number": {
             "default_setpoint_duration": {
                 "name": "Default setpoint duration"
+            },
+            "heating_curve": {
+                "name": "Heating curve"
+            },
+            "hysteresis": {
+                "name": "Hysteresis threshold"
+            },
+            "pid_period": {
+                "name": "PID minimum heating time"
+            },
+            "dhw_setpoint": {
+                "name": "Domestic hot water setpoint"
+            }
+        },
+        "select": {
+            "heating_type": {
+                "name": "Heating type",
+                "state": {
+                    "radiator": "Radiators",
+                    "subfloor": "Underfloor heating",
+                    "unknown": "Unknown"
+                }
+            },
+            "heating_algorithm": {
+                "name": "Heating algorithm",
+                "state": {
+                    "simple_algo": "Hysteresis",
+                    "pid_algo": "Advanced (PID)"
+                }
+            },
+            "dhw_control": {
+                "name": "DHW storage mode",
+                "state": {
+                    "water_tank": "Water tank",
+                    "instantaneous": "Instantaneous"
+                }
+            }
+        },
+        "button": {
+            "reset_heating_curve": {
+                "name": "Reset heating curve"
             }
         },
         "sensor": {
@@ -59,11 +100,20 @@
             },
             "sum_energy_elec_hot_water": {
                 "name": "Energy electric hot water"
+            },
+            "heating_power_request": {
+                "name": "Heating power request"
             }
         },
         "switch": {
             "hwb": {
                 "name": "Hot water boost"
+            },
+            "anticipation": {
+                "name": "Heating anticipation"
+            },
+            "dhw_always_on": {
+                "name": "DHW always on"
             }
         },
         "water_heater": {

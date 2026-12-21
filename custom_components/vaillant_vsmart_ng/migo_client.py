@@ -1,0 +1,284 @@
+"""MiGo / Vaillant settings API extensions.
+
+The upstream ThermostatClient covers the vSMART thermostat endpoints. The MiGo
+Android app additionally uses the Vaillant "settings" API (also consumed by
+settings.migo-thermostat.com) for the heating curve, heating type, heating
+algorithm, PID period, DHW configuration and home-level settings.
+
+All endpoints here were extracted from the APK's native Netatmo home API and
+the settings web application it opens in a WebView. Auth, token refresh and
+retries are inherited from ThermostatClient.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from vaillant_netatmo_api_ng import Home, HomeStatus, NonOkResponseException, ThermostatClient
+from vaillant_netatmo_api_ng.homestatus import parse_home_status_snapshot
+
+from .migo_features import (
+    DHW_CONTROL_OPTIONS,
+    HEATING_ALGORITHM_OPTIONS,
+    HEATING_TYPE_OPTIONS,
+    extract_room_heating_power,
+    heating_curve_to_api,
+    hysteresis_to_api,
+    pid_period_api_from_minutes,
+)
+
+_HOMES_DATA_PATH = "api/homesdata"
+_HOME_CONFIGS_PATH = "syncapi/v1/getconfigs"
+_READONLY_DEVICE_STATE_PATH = "syncapi/v1/getreadonlydevicestate"
+_SET_CONFIGS_PATH = "syncapi/v1/setconfigs"
+_SET_HOME_DATA_PATH = "api/sethomedata"
+_CHANGE_HEATING_CURVE_PATH = "api/changeheatingcurve"
+_SET_HEATING_SYSTEM_PATH = "api/setheatingsystem"
+_CHANGE_HEATING_ALGO_PATH = "api/changeheatingalgo"
+_CHANGE_PID_PERIOD_PATH = "api/changepidperiod"
+_SET_ROOM_MEASURE_OFFSET_PATH = "api/setroommeasureoffset"
+
+# Mirrors the upstream ThermostatClient's homesdata payload. The app identifier
+# is deliberately left unchanged so existing vSMART/MiGo authentication keeps
+# working exactly as before.
+_APP_IDENTIFIER = "app_thermostat_vaillant"
+
+
+class MigoThermostatClient(ThermostatClient):
+    """ThermostatClient extended with MiGo/Vaillant settings endpoints."""
+
+    async def async_get_homes_data_with_raw(self) -> tuple[list[Home], list[dict[str, Any]]]:
+        """Fetch homes and return both parsed Home objects and their raw dicts.
+
+        The upstream Home model discards fields the vSMART API does not use.
+        MiGo keeps home-level settings such as anticipation, heating type and
+        the default manual-setpoint duration in that discarded data.
+        """
+
+        data = {
+            "app_type": _APP_IDENTIFIER,
+            "app_identifier": _APP_IDENTIFIER,
+            "sync_measurements": True,
+        }
+        body = await self._post(_HOMES_DATA_PATH, json=data)
+        if body.get("status") != "ok":
+            raise NonOkResponseException(
+                "Unknown response error. Check the log for more details.",
+                path=_HOMES_DATA_PATH,
+                data=data,
+                body=body,
+            )
+
+        payload = body.get("body")
+        raw_homes = payload.get("homes") if isinstance(payload, dict) else None
+        if not isinstance(raw_homes, list):
+            raw_homes = []
+
+        homes: list[Home] = []
+        raw_dicts: list[dict[str, Any]] = []
+        for raw_home in raw_homes:
+            if not isinstance(raw_home, dict):
+                continue
+            raw_dicts.append(raw_home)
+            try:
+                homes.append(Home(**raw_home))
+            except TypeError:
+                # A malformed home must not discard the other homes.
+                continue
+        return homes, raw_dicts
+
+    async def async_get_home_config(self, home_id: str) -> dict[str, Any]:
+        """Fetch /syncapi/v1/getconfigs and return its body.
+
+        The body holds the per-module settings (heating curve slope, heating
+        algorithm, hysteresis, PID period, DHW setpoint, ...) plus room and
+        home data.
+        """
+
+        data = {"home_id": home_id}
+        body = await self._post(_HOME_CONFIGS_PATH, json=data)
+        payload = body.get("body")
+        return payload if isinstance(payload, dict) else {}
+
+    async def async_get_readonly_device_states(self) -> list[dict[str, Any]]:
+        """Fetch /syncapi/v1/getreadonlydevicestate modules.
+
+        The MiGo settings web app merges these module records into the
+        getconfigs modules; this is the other source of heating-curve and
+        algorithm values.
+        """
+
+        body = await self._post(_READONLY_DEVICE_STATE_PATH, json={})
+        payload = body.get("body")
+        modules: Any
+        if isinstance(payload, dict):
+            modules = payload.get("modules")
+            if modules is None and isinstance(payload.get("data"), dict):
+                modules = payload["data"].get("modules")
+        elif isinstance(payload, list):
+            modules = payload
+        else:
+            modules = None
+        if not isinstance(modules, list):
+            return []
+        return [module for module in modules if isinstance(module, dict)]
+
+    async def async_get_home_status_with_power(
+        self, home_id: str
+    ) -> tuple[HomeStatus, dict[str, float]]:
+        """Fetch homestatus once and also extract per-room heating_power_request.
+
+        RoomStatus intentionally keeps the upstream vSMART fields. MiGo also
+        exposes heating_power_request (0-100 %) per room; it is a current
+        value only, not a historical measurement.
+        """
+
+        response = await self._async_get_home_status_response(home_id)
+        snapshot = parse_home_status_snapshot(response, home_id)
+        return snapshot, extract_room_heating_power(response, home_id)
+
+    async def async_set_heating_curve(self, device_id: str, slope: float) -> None:
+        """Set the heating curve (UI 0.0-5.0, API 0-50)."""
+
+        data = {"device_id": device_id, "slope": heating_curve_to_api(slope)}
+        await self._post_checked(_CHANGE_HEATING_CURVE_PATH, data)
+
+    async def async_reset_heating_curve(self, device_id: str) -> None:
+        """Reset the heating curve to the app's automatic/default value."""
+
+        data = {"device_id": device_id, "reset": True}
+        await self._post_checked(_CHANGE_HEATING_CURVE_PATH, data)
+
+    async def async_set_heating_type(self, device_id: str, heating_type: str) -> None:
+        """Set the heating type (radiator, subfloor or unknown)."""
+
+        if heating_type not in HEATING_TYPE_OPTIONS:
+            raise ValueError(f"Unsupported heating type: {heating_type}")
+        data = {"device_id": device_id, "heating_type": heating_type}
+        await self._post_checked(_SET_HEATING_SYSTEM_PATH, data)
+
+    async def async_set_heating_algorithm(
+        self, device_id: str, algorithm: str
+    ) -> None:
+        """Select the simple hysteresis or PID heating algorithm."""
+
+        if algorithm not in HEATING_ALGORITHM_OPTIONS:
+            raise ValueError(f"Unsupported heating algorithm: {algorithm}")
+        data = {"device_id": device_id, "algo_type": algorithm}
+        await self._post_checked(_CHANGE_HEATING_ALGO_PATH, data)
+
+    async def async_set_hysteresis(self, device_id: str, hysteresis: float) -> None:
+        """Set the hysteresis threshold and select the simple algorithm."""
+
+        data = {
+            "device_id": device_id,
+            "algo_type": "simple_algo",
+            "algo_params": {"high_deadband": hysteresis_to_api(hysteresis)},
+        }
+        await self._post_checked(_CHANGE_HEATING_ALGO_PATH, data)
+
+    async def async_set_pid_period(self, device_id: str, minutes: float) -> None:
+        """Set the PID minimum heating time (2-7 minutes)."""
+
+        period = pid_period_api_from_minutes(minutes)
+        data = {"device_id": device_id, "period": period}
+        await self._post_checked(_CHANGE_PID_PERIOD_PATH, data)
+
+    async def async_set_dhw_temperature(
+        self, home_id: str, module_id: str, temperature: float
+    ) -> None:
+        """Set the DHW setpoint via /syncapi/v1/setconfigs."""
+
+        data = {
+            "home_id": home_id,
+            "home": {
+                "modules": [
+                    {"id": module_id, "dhw_setpoint_temperature": temperature}
+                ]
+            },
+        }
+        await self._post_checked(_SET_CONFIGS_PATH, data)
+
+    async def async_set_dhw_always_on(
+        self, home_id: str, module_id: str, enabled: bool
+    ) -> None:
+        """Keep DHW production always on, overriding the schedule."""
+
+        data = {
+            "home_id": home_id,
+            "home": {"modules": [{"id": module_id, "dhw_always_on": enabled}]},
+        }
+        await self._post_checked(_SET_CONFIGS_PATH, data)
+
+    async def async_set_dhw_control(
+        self, home_id: str, module_id: str, control: str
+    ) -> None:
+        """Set the DHW storage mode (water_tank or instantaneous)."""
+
+        if control not in DHW_CONTROL_OPTIONS:
+            raise ValueError(f"Unsupported DHW control: {control}")
+        data = {
+            "home": {
+                "id": home_id,
+                "modules": [{"id": module_id, "dhw_control": control}],
+            }
+        }
+        await self._post_checked(_SET_HOME_DATA_PATH, data)
+
+    async def async_set_anticipation(self, home_id: str, enabled: bool) -> None:
+        """Enable or disable heating anticipation."""
+
+        data = {"home": {"id": home_id, "anticipation": enabled}}
+        await self._post_checked(_SET_HOME_DATA_PATH, data)
+
+    async def async_set_default_setpoint_duration(
+        self, home_id: str, minutes: int
+    ) -> None:
+        """Set the default manual-setpoint duration via /api/sethomedata."""
+
+        data = {
+            "home": {
+                "id": home_id,
+                "therm_setpoint_default_duration": minutes,
+            }
+        }
+        await self._post_checked(_SET_HOME_DATA_PATH, data)
+
+    async def async_set_room_temperature_offset(
+        self, home_id: str, room_id: str, offset: float
+    ) -> None:
+        """Set the per-room temperature offset used by the MiGo app."""
+
+        data = [
+            {
+                "room_id": room_id,
+                "home_id": home_id,
+                "data_type": "temperature",
+                "device_type": "NAVaillant",
+                "offset": offset,
+            }
+        ]
+        await self._post_checked(_SET_ROOM_MEASURE_OFFSET_PATH, data)
+
+    async def _post_checked(self, path: str, data: Any) -> None:
+        """POST JSON and turn logical API errors into NonOkResponseException."""
+
+        body = await self._post(path, json=data)
+        self._raise_for_errors(body, path, data)
+
+    @staticmethod
+    def _raise_for_errors(body: dict[str, Any], path: str, data: Any) -> None:
+        """Raise when a 200 response still reports logical errors."""
+
+        errors = body.get("errors")
+        if not errors:
+            payload = body.get("body")
+            if isinstance(payload, dict):
+                errors = payload.get("errors")
+        if errors:
+            raise NonOkResponseException(
+                "The API accepted the request but reported errors.",
+                path=path,
+                data=data,
+                errors=errors,
+            )
