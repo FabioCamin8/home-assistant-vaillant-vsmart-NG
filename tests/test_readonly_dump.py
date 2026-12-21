@@ -184,6 +184,14 @@ def test_default_scope_is_read_only():
     assert args.scope == "read_thermostat"
 
 
+def test_script_requests_detailed_homesdata():
+    """The dump must use the settings WebView's detailed homesdata read."""
+
+    text = source.read_text(encoding="utf-8")
+    assert "detailed_config" in text
+    assert "homesdata_detailed" in text
+
+
 def test_load_and_apply_creds_file(tmp_path):
     """Credential files fill gaps without overriding explicit CLI arguments."""
 

@@ -88,7 +88,7 @@ or when the cloud does not provide a usable deadline.
 1. In HACS open **Integrations → ⋮ → Custom repositories**.
 2. Add `https://github.com/FabioCamin8/home-assistant-vaillant-vsmart-NG`
    with category **Integration**.
-3. Install **Vaillant vSMART NG MiGo** (release `v0.3.0`).
+3. Install **Vaillant vSMART NG MiGo** (release `v0.3.1`).
 4. Restart Home Assistant and add the integration with the MiGo credentials.
 
 ### HACS / Marketplace — recommended

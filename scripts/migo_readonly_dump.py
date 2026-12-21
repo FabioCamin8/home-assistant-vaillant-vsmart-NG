@@ -696,6 +696,13 @@ async def dump(args: argparse.Namespace) -> dict[str, Any]:
             if not isinstance(home, dict) or not home.get("id"):
                 continue
             home_id = home["id"]
+            detailed = await request_json(
+                client,
+                "GET",
+                "/api/homesdata",
+                headers=headers,
+                params={"home_id": home_id, "detailed_config": "true"},
+            )
             gateways, thermostats = find_home_module_ids(home)
             gateway_id = gateways[0] if gateways else None
             configs = await read_post_or_get(
@@ -743,6 +750,7 @@ async def dump(args: argparse.Namespace) -> dict[str, Any]:
             output["homes"].append(
                 {
                     "home_id": home_id,
+                    "homesdata_detailed": detailed,
                     "getconfigs": configs,
                     "getconfigs_variants": config_variants,
                     "getreadonlydevicestate": readonly,

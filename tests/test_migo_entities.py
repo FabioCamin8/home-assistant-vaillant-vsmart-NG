@@ -280,6 +280,23 @@ async def test_remaining_settings_values(hass):
     assert offset.name == "Living temperature offset"
 
 
+async def test_hysteresis_and_pid_availability_follow_algorithm(hass):
+    """Only the field used by the selected algorithm is available."""
+
+    coordinator = make_coordinator(hass, MagicMock())
+    hysteresis = VaillantHysteresisNumber(coordinator, "gateway")
+    pid_period = VaillantPidPeriodNumber(coordinator, "gateway")
+
+    assert hysteresis.available is False
+    assert pid_period.available is True
+
+    coordinator.data.module_configs["gateway"]["therm_heating_algorithm"] = (
+        "simple_algo"
+    )
+    assert hysteresis.available is True
+    assert pid_period.available is False
+
+
 async def test_heating_power_request_sensor(hass):
     """The live power request is mapped to its thermostat module."""
 
@@ -337,6 +354,48 @@ async def test_settings_merge_configs_and_readonly_state(hass):
     assert module_configs["gateway"]["simple_heating_algo_deadband"] == 5
     assert home_configs["home"]["id"] == "home"
     assert room_settings["room"]["measure_offset_NAVaillant_temperature"] == -0.5
+
+
+class DhwSettingsClient(SettingsClient):
+    """Client whose getconfigs response only contains DHW fields."""
+
+    async def async_get_home_config(self, home_id):
+        """Return the sparse getconfigs shape seen on a real account."""
+
+        return {
+            "home": {
+                "id": home_id,
+                "modules": [{"id": "gateway", "dhw_always_on": False}],
+                "rooms": [],
+            }
+        }
+
+    async def async_get_readonly_device_states(self):
+        """Return no read-only module state."""
+
+        return []
+
+
+async def test_settings_merge_preserves_detailed_static_fields(hass):
+    """A sparse getconfigs response must not drop detailed homesdata fields."""
+
+    home = Home(id="home", name="Home", rooms=[])
+    static_configs = {
+        "gateway": {
+            "id": "gateway",
+            "heating_curve_slope": 5,
+            "therm_heating_algorithm": "pid_algo",
+            "pid_algo_period": 32,
+        }
+    }
+    module_configs, _ = await _async_load_migo_settings(
+        DhwSettingsClient(), [home], {}, static_configs
+    )
+
+    assert module_configs["gateway"]["dhw_always_on"] is False
+    assert module_configs["gateway"]["heating_curve_slope"] == 5
+    assert module_configs["gateway"]["therm_heating_algorithm"] == "pid_algo"
+    assert module_configs["gateway"]["pid_algo_period"] == 32
 
 
 async def test_migo_climate_preset_derivation(hass):

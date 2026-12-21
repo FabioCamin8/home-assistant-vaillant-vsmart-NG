@@ -136,6 +136,15 @@ def read_hysteresis(config: Mapping[str, Any]) -> float | None:
     return None
 
 
+def read_heating_algorithm(config: Mapping[str, Any]) -> str:
+    """Read the active heating algorithm, defaulting to the app's simple mode."""
+
+    value = config.get("therm_heating_algorithm")
+    if isinstance(value, str) and value in HEATING_ALGORITHM_OPTIONS:
+        return value
+    return "simple_algo"
+
+
 def pid_period_minutes_from_api(value: Any) -> int | None:
     """Convert the API PID period code to the minutes shown by the app."""
 

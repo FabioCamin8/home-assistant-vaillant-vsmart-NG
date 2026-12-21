@@ -43,6 +43,8 @@ The script reads:
 - `syncapi/v1/homestatus`
 - `api/gethomeusers`
 - `api/getmeasure` (energy/boiler-runtime types, last day by default)
+- `api/homesdata` with `home_id` and `detailed_config=true`, the settings
+  WebView's detailed module/home read
 - read-only probes for `getconfigs` filters (`device_types`/`module_ids` as
   list and JSON-string forms), `getreadonlydevicestate` with
   `station_id`/`home_id` and both sync/api paths, and the legacy
@@ -86,13 +88,11 @@ The first dump from a MiGo/Saunier Duval account (`NAEbusSdbg`, one
   DHW enabled, pressure, WiFi/RF, firmware, room temperature/setpoint);
 - `getmeasure` returned the requested energy/boiler-runtime series.
 
-This is why the fork's heating-curve entity currently shows the WebView's
-default 2.6 with `reported_by_api=false`. The next read-only dump adds the
-parameter/path probes above and records the granted token scope, which the
-first redaction accidentally hid. If the fields remain absent with
-`read_thermostat`, the same local dump should be retried with
-`--scope all_scopes` (still read endpoints only) and with a distinctive
-heating-curve value set in the app so the value can be searched for.
+The first dump did not request `detailed_config`, so the heating settings
+appeared absent and the fork's heating-curve entity showed the WebView's
+default 2.6 with `reported_by_api=false`. The next read-only dump added the
+parameter/path probes above and recorded the granted token scope. The fields
+were later found through the detailed homesdata request described below.
 
 ## Second dump (read_thermostat and all_scopes)
 
@@ -117,17 +117,42 @@ The `house_models` object is useful but is not the manual configuration:
 - `house_models.<gateway>.gefs` contains the learned GEFS parameters;
 - `simple_algo` was absent.
 
-The newly reported manual heating curve was 0.5, which would be `5` in the
-`changeheatingcurve` convention. Neither `5` nor `0.5` appears in any read
-response. `hc_gefs.slope = 8` is therefore an effective/learned model value,
-not evidence of the manual 0.5 setting. The manual value still needs a
-different read source, or must be treated as write-only for this account.
+The manual value was absent from those responses because the settings
+WebView uses a different `homesdata` request, not because it was write-only.
+See the next section.
 
-To distinguish the two cases, close and reopen the MiGo app completely and
-check whether the heating curve still shows 0.5. If it does, capture the
-network request or check the exact setting label; if it returns to 2.6, the
-app's own WebView is showing the default/optimistic value rather than a
-persisted read.
+## Detailed configuration found
+
+The settings WebView's settings read is:
+
+```text
+GET /api/homesdata?home_id=<home_id>&detailed_config=true
+```
+
+That response returns the manual heating settings:
+
+- `homes[].therm_heating_type` (home level);
+- `modules[].heating_curve_slope`;
+- `modules[].therm_heating_algorithm`;
+- `modules[].pid_algo_period`;
+- `modules[].simple_heating_algo_deadband` when the simple algorithm is
+  active.
+
+On the verified SDBG account, using a `read_thermostat` token:
+
+- `heating_curve_slope = 5` → the app shows 0.5;
+- `pid_algo_period = 32` → the app shows 5 minutes;
+- `therm_heating_algorithm = pid_algo` → advanced/PID;
+- `therm_heating_type = radiator`;
+- `simple_heating_algo_deadband` is absent in PID mode;
+- `anticipation = false`, matching the app.
+
+The earlier dumps missed these fields because they did not request
+`detailed_config=true`. The `getconfigs` and `getreadonlydevicestate`
+responses remain sparse. The `house_models` values (`hc_gefs.slope = 8`,
+`pid_algo.period = 18`) are learned model values, not the manual settings.
+The dump script now includes the per-home detailed call, and the integration
+merges that response.
 
 The helper's redactor was extended to remove boiler serials, MAC-keyed
 `house_models` keys, room-module MACs, home/place coordinates, altitude and

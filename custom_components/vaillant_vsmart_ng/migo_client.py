@@ -12,6 +12,7 @@ retries are inherited from ThermostatClient.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from vaillant_netatmo_api_ng import (
@@ -56,6 +57,8 @@ _API_HOST = "https://app.netatmo.net/"
 # working exactly as before.
 _APP_IDENTIFIER = "app_thermostat_vaillant"
 
+_LOGGER = logging.getLogger(__name__)
+
 
 class MigoThermostatClient(ThermostatClient):
     """ThermostatClient extended with MiGo/Vaillant settings endpoints."""
@@ -65,7 +68,10 @@ class MigoThermostatClient(ThermostatClient):
 
         The upstream Home model discards fields the vSMART API does not use.
         MiGo keeps home-level settings such as anticipation, heating type and
-        the default manual-setpoint duration in that discarded data.
+        the default manual-setpoint duration in that discarded data. The
+        settings WebView reads the heating curve, algorithm and PID period from
+        a per-home ``detailed_config`` homesdata request; that request is
+        merged into each raw home here.
         """
 
         data = {
@@ -98,6 +104,40 @@ class MigoThermostatClient(ThermostatClient):
             except TypeError:
                 # A malformed home must not discard the other homes.
                 continue
+
+        for raw_home in raw_dicts:
+            home_id = raw_home.get("id")
+            if not isinstance(home_id, str) or not home_id:
+                continue
+            try:
+                detailed_body = await self._post(
+                    _HOMES_DATA_PATH,
+                    json={"home_id": home_id, "detailed_config": True},
+                )
+            except (RequestClientException, NonOkResponseException):
+                _LOGGER.debug("MiGo detailed homesdata unavailable")
+                continue
+            if (
+                not isinstance(detailed_body, dict)
+                or detailed_body.get("status") != "ok"
+            ):
+                _LOGGER.debug("MiGo detailed homesdata unavailable")
+                continue
+            detailed_payload = detailed_body.get("body")
+            detailed_homes = (
+                detailed_payload.get("homes")
+                if isinstance(detailed_payload, dict)
+                else None
+            )
+            if not isinstance(detailed_homes, list):
+                continue
+            for detailed_home in detailed_homes:
+                if (
+                    isinstance(detailed_home, dict)
+                    and detailed_home.get("id") == home_id
+                ):
+                    raw_home.update(detailed_home)
+                    break
         return homes, raw_dicts
 
     async def async_get_home_config(self, home_id: str) -> dict[str, Any]:

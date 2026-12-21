@@ -6,7 +6,7 @@ documents the MiGo-specific additions in this fork of
 [home-assistant-vaillant-vsmart-NG](https://github.com/LEOSCHUMY/home-assistant-vaillant-vsmart-NG).
 
 Fork: [FabioCamin8/home-assistant-vaillant-vsmart-NG](https://github.com/FabioCamin8/home-assistant-vaillant-vsmart-NG)
-(release `v0.3.0`).
+(release `v0.3.1`).
 
 ## Method
 
@@ -55,7 +55,7 @@ The native app's endpoint builder produces the following paths. Paths under
 
 | Path | Area | Notes |
 | --- | --- | --- |
-| `api/homesdata` | Homes | Home, room, module and schedule topology |
+| `api/homesdata` | Homes | Home, room, module and schedule topology; `home_id` + `detailed_config=true` returns the manual heating settings |
 | `syncapi/v1/homestatus` | Status | Current room temperatures/setpoints and boiler status |
 | `syncapi/v1/getreadonlydevicestate` | Status | Module settings/status merged by the settings web app |
 | `syncapi/v1/getconfigs` | Settings | Per-module settings (the settings web app's primary source) |
@@ -137,17 +137,17 @@ same endpoints accept POST JSON, which is what this fork uses.
 
 ### Field sources
 
-The settings web app merges two module sources
-(`getconfigs` and `getreadonlydevicestate`) and reads home-level values from
-`homesdata`.
+The settings web app merges the detailed `homesdata` module fields with
+`getconfigs` and `getreadonlydevicestate`, and reads home-level values from
+the detailed home.
 
 | Setting | API field | Source | UI range / mapping | Write endpoint |
 | --- | --- | --- | --- | --- |
-| Heating curve | `heating_curve_slope` (API int) | Module (`getconfigs` / readonly state) | UI 0.0–5.0, step 0.1, API = ×10; default 2.6 (`heatingCurveDefault: 26`) | `api/changeheatingcurve` |
-| Heating type | `therm_heating_type` | Home (`homesdata`); module fallback | `radiator`, `subfloor`, `unknown` | `api/setheatingsystem` |
-| Heating algorithm | `therm_heating_algorithm` | Module | `simple_algo`, `pid_algo` | `api/changeheatingalgo` |
-| Hysteresis | `simple_heating_algo_deadband` | Module | UI 0.1–2.0 °C, step 0.1, API `high_deadband = UI×10−1`; default 0.1 | `api/changeheatingalgo` (`simple_algo`) |
-| PID minimum heating time | `pid_algo_period` | Module | UI 2–7 min; API codes `10,18,24,32,40,50` | `api/changepidperiod` |
+| Heating curve | `heating_curve_slope` (API int) | Detailed module (`homesdata` with `detailed_config=true`; getconfigs/readonly if returned) | UI 0.0–5.0, step 0.1, API = ×10; default 2.6 (`heatingCurveDefault: 26`) | `api/changeheatingcurve` |
+| Heating type | `therm_heating_type` | Detailed home (`homesdata`); module fallback | `radiator`, `subfloor`, `unknown` | `api/setheatingsystem` |
+| Heating algorithm | `therm_heating_algorithm` | Detailed module (`homesdata`) | `simple_algo`, `pid_algo` | `api/changeheatingalgo` |
+| Hysteresis | `simple_heating_algo_deadband` | Detailed module (`homesdata`) | UI 0.1–2.0 °C, step 0.1, API `high_deadband = UI×10−1`; default 0.1 | `api/changeheatingalgo` (`simple_algo`) |
+| PID minimum heating time | `pid_algo_period` | Detailed module (`homesdata`) | UI 2–7 min; API codes `10,18,24,32,40,50` | `api/changepidperiod` |
 | Anticipation | `anticipation` | Home (`homesdata`) | Boolean | `api/sethomedata` |
 | DHW setpoint | `dhw_setpoint_temperature` | Module (`getconfigs`) | Min/max from `dhw_temperature_min`/`dhw_temperature_max` | `syncapi/v1/setconfigs` |
 | DHW always on | `dhw_always_on` | Module (`getconfigs`) | Boolean | `syncapi/v1/setconfigs` |
@@ -302,7 +302,7 @@ Ran in this workspace:
 - `python -m py_compile` over the integration.
 - `ruff check custom_components/vaillant_vsmart_ng` — all checks passed.
 - `pytest` under Home Assistant 2025.12.5 (Python 3.13) for the new tests and
-  the maintainable existing tests — 159 passed. The new files alone are 50
+  the maintainable existing tests — 163 passed. The new files alone are 54
   tests; the additional entity/platform tests exercise Home Assistant
   `CoordinatorEntity` and platform registration without a real cloud account.
 - Four legacy test modules (`test_api.py`, `test_config_flow.py`,
@@ -338,33 +338,34 @@ Not verified:
   instance; the entity tests construct the coordinator and platforms
   directly with a real Home Assistant test instance.
 
-The real read-only dumps (redacted, SDBG/NAEbusSdbg) have now been reviewed
-with both `read_thermostat` and `all_scopes`: `getconfigs` returned only DHW
-fields, `getreadonlydevicestate` returned `modules: []`, and none of
-`heating_curve_slope`, `therm_heating_algorithm`,
-`simple_heating_algo_deadband`, `pid_algo_period` or
-`therm_heating_type` appeared in any read response. The heating settings
-entities therefore show the WebView defaults until a different read source
-or request parameter is found.
+The real read-only dumps (redacted, SDBG/NAEbusSdbg) initially showed only
+DHW fields in `getconfigs`, `modules: []` in `getreadonlydevicestate`, and no
+heating settings. The missing request was the settings WebView's per-home
+detailed read:
 
-`getthermostatsdata` does expose `house_models`: in this account
-`pid_algo.period` was 18 (3 minutes in the app code table) and
-`hc_gefs.slope` was 8 (0.8 in the app convention). A manually configured
-heating curve of 0.5 would be 5 in the write convention, so the 0.8 value is
-an effective/learned model value, not confirmation of the manual setting. A
-read-only mapping for `pid_algo.period` (and `simple_algo.high_deadband`
-when present) is a candidate fallback, but the manual curve value still
-needs a different read source. See
-[MIGO_READONLY_VERIFICATION.md](MIGO_READONLY_VERIFICATION.md).
+```text
+GET /api/homesdata?home_id=<home_id>&detailed_config=true
+```
 
-If the cloud does not return `heating_curve_slope` for an account, the
-heating-curve entity mirrors the settings web app: it shows the app's
-default 2.6 when settings were loaded but the field is absent, and writes
-still go to `/api/changeheatingcurve`. Its `reported_by_api` attribute is
-`false` in that case, so a dashboard can distinguish the real cloud value
-from the fallback. The next step is to confirm whether the manual value in
-the MiGo app survives a full app restart or is only an optimistic WebView
-value.
+That response supplies the manual values. On the verified account:
+
+- `modules[0].heating_curve_slope = 5` → app shows 0.5;
+- `modules[0].therm_heating_algorithm = pid_algo` → advanced/PID;
+- `modules[0].pid_algo_period = 32` → app shows 5 minutes;
+- `homes[0].therm_heating_type = radiator`;
+- `simple_heating_algo_deadband` is absent in PID mode.
+
+The fork now requests this detailed config per home and merges it into the
+static module/home settings. The sparse `getconfigs` response must be merged
+into those detailed module fields, not replace them. The
+`getthermostatsdata.house_models` values (0.8 slope, 3-minute PID period) are
+learned model values, not the manual settings.
+
+`getthermostatsdata` is still useful as a supplementary read, but the manual
+heating curve, algorithm, PID period and heating type come from the detailed
+homesdata response. If an account does not expose `heating_curve_slope` even
+there, the heating-curve entity still falls back to the app default 2.6 with
+`reported_by_api=false`. The verified account returns 5.
 
 The redacted read-only workflow is implemented in
 `scripts/migo_readonly_dump.py` and documented in

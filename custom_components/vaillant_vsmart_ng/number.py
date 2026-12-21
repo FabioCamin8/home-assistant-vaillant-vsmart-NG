@@ -36,6 +36,7 @@ from .migo_features import (
     PID_PERIOD_STEP,
     pid_period_minutes_from_api,
     read_default_setpoint_duration,
+    read_heating_algorithm,
     read_heating_curve,
     read_hysteresis,
 )
@@ -303,6 +304,15 @@ class VaillantHysteresisNumber(VaillantSettingsEntity, NumberEntity):
         value = read_hysteresis(self._module_config)
         return value if value is not None else HYSTERESIS_DEFAULT
 
+    @property
+    def available(self) -> bool:
+        """Hysteresis is only used by the simple heating algorithm."""
+
+        return (
+            super().available
+            and read_heating_algorithm(self._module_config) != "pid_algo"
+        )
+
     async def async_set_native_value(self, value: float) -> None:
         """Update the hysteresis threshold."""
 
@@ -366,6 +376,15 @@ class VaillantPidPeriodNumber(VaillantSettingsEntity, NumberEntity):
             self._module_config.get("pid_algo_period")
         )
         return float(period) if period is not None else None
+
+    @property
+    def available(self) -> bool:
+        """PID minimum time is only used by the PID heating algorithm."""
+
+        return (
+            super().available
+            and read_heating_algorithm(self._module_config) == "pid_algo"
+        )
 
     async def async_set_native_value(self, value: float) -> None:
         """Update the PID minimum heating time."""

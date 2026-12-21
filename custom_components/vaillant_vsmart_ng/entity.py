@@ -78,7 +78,7 @@ async def _async_load_migo_settings(
             home_configs[home.id] = home_config
             for module in home_config.get("modules") or []:
                 if isinstance(module, dict) and isinstance(module.get("id"), str):
-                    module_configs[module["id"]] = dict(module)
+                    module_configs.setdefault(module["id"], {}).update(module)
             for room in home_config.get("rooms") or []:
                 if isinstance(room, dict) and isinstance(room.get("id"), str):
                     room_settings.setdefault(room["id"], {}).update(room)

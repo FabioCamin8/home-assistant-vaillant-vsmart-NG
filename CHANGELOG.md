@@ -1,5 +1,12 @@
 # Changelog — Home Assistant Vaillant vSMART NG
 
+## 0.3.1 — Detailed MiGo configuration
+
+- Read the MiGo settings WebView's per-home detailed homesdata (`home_id` + `detailed_config=true`) and merge the manual heating curve, heating type, heating algorithm, PID period and hysteresis into the module/home settings. The sparse `getconfigs` response no longer overwrites the detailed module fields.
+- Verified against a real SDBG account: `heating_curve_slope=5` (0.5), `pid_algo_period=32` (5 min), `therm_heating_algorithm=pid_algo` and `therm_heating_type=radiator`.
+- Keep hysteresis and PID-period entities available only for the selected algorithm.
+- Include the detailed homesdata call in the read-only dump helper.
+
 ## 0.3.0 — MiGo settings
 
 - Read the Vaillant settings API used by the MiGo app's settings WebView (`getconfigs` and `getreadonlydevicestate`) and expose the missing controls: heating curve, heating type, heating algorithm, hysteresis, PID minimum heating time, DHW setpoint, DHW storage, DHW always-on, heating anticipation, default manual-setpoint duration and per-room temperature offset.

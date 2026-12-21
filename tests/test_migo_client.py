@@ -280,6 +280,82 @@ async def test_homes_snapshot_keeps_home_level_settings():
     assert raw_homes[0]["therm_setpoint_default_duration"] == 120
 
 
+class DetailedFakeClient(FakeClient):
+    """Fake client serving a separate detailed homesdata response."""
+
+    def __init__(self, responses, detailed_response):
+        """Store the detailed response returned for detailed_config calls."""
+
+        super().__init__(responses)
+        self.detailed_response = detailed_response
+
+    async def _post(self, path, data=None, json=None):
+        """Return the detailed response when requested, otherwise base data."""
+
+        self.calls.append((path, data, json))
+        if (
+            path == "api/homesdata"
+            and isinstance(json, dict)
+            and json.get("detailed_config")
+        ):
+            return self.detailed_response
+        return self.responses.get(path, {"status": "ok", "body": {}})
+
+
+async def test_homes_snapshot_merges_detailed_config():
+    """The per-home detailed_config request supplies the heating settings."""
+
+    base_response = {
+        "status": "ok",
+        "body": {
+            "homes": [
+                {
+                    "id": "home",
+                    "name": "Home",
+                    "modules": [{"id": "gateway", "type": "NAVaillant"}],
+                }
+            ]
+        },
+    }
+    detailed_response = {
+        "status": "ok",
+        "body": {
+            "homes": [
+                {
+                    "id": "home",
+                    "therm_heating_type": "radiator",
+                    "modules": [
+                        {
+                            "id": "gateway",
+                            "type": "NAVaillant",
+                            "heating_curve_slope": 5,
+                            "therm_heating_algorithm": "pid_algo",
+                            "pid_algo_period": 32,
+                        }
+                    ],
+                }
+            ]
+        },
+    }
+    client = DetailedFakeClient(
+        {"api/homesdata": base_response}, detailed_response
+    )
+    try:
+        homes, raw_homes = await client.async_get_homes_data_with_raw()
+    finally:
+        await _close(client)
+
+    assert [home.id for home in homes] == ["home"]
+    assert raw_homes[0]["therm_heating_type"] == "radiator"
+    assert raw_homes[0]["modules"][0]["heating_curve_slope"] == 5
+    assert raw_homes[0]["modules"][0]["therm_heating_algorithm"] == "pid_algo"
+    assert raw_homes[0]["modules"][0]["pid_algo_period"] == 32
+    assert any(
+        call[2] == {"home_id": "home", "detailed_config": True}
+        for call in client.calls
+    )
+
+
 async def test_homestatus_extracts_heating_power_request():
     """The same homestatus response yields the validated snapshot and power."""
 
