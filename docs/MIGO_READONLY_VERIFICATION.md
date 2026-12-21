@@ -11,6 +11,20 @@ the `read_thermostat` scope, calls only read endpoints and writes a JSON file
 with identifiers, names, emails, locations and secrets replaced by stable
 anonymous tokens. It does not store the token or credentials.
 
+A template is provided at `migo-creds.txt` in the repository root. Fill it in
+(the file is ignored by git and is created with mode `600`), then run:
+
+```bash
+python scripts/migo_readonly_dump.py \
+  --creds migo-creds.txt \
+  --out migo-readonly-dump.json
+```
+
+The script also auto-loads `migo-creds.txt` from the current directory when
+`--creds` is omitted. Explicit command-line options override file values.
+
+Alternatively use environment variables:
+
 ```bash
 export MIGO_CLIENT_ID='...'
 export MIGO_CLIENT_SECRET='...'

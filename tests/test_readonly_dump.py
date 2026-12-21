@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 import importlib.util
 
 source = (
@@ -104,4 +105,47 @@ def test_default_scope_is_read_only():
 
     parser = module.build_parser()
     args = parser.parse_args([])
+    assert args.scope == "read_thermostat"
+
+
+def test_load_and_apply_creds_file(tmp_path):
+    """Credential files fill gaps without overriding explicit CLI arguments."""
+
+    path = tmp_path / "migo-creds.txt"
+    path.write_text(
+        "# comment\n"
+        "MIGO_CLIENT_ID=file-client\n"
+        "MIGO_CLIENT_SECRET='file-secret'\n"
+        "MIGO_USERNAME=\"user@example.invalid\"\n"
+        "MIGO_PASSWORD=file-password\n"
+        "MIGO_USER_PREFIX=sdbg\n"
+        "MIGO_APP_VERSION=2.4.5.0\n"
+        "MIGO_APP_IDENTIFIER=app_thermostat_sdbg\n"
+        "MIGO_SCOPE=all_scopes\n",
+        encoding="utf-8",
+    )
+    creds = module.load_creds_file(path)
+    args = SimpleNamespace(
+        client_id="cli-client",
+        client_secret=None,
+        username=None,
+        password=None,
+        user_prefix="vaillant",
+        app_version="1.0.0.0",
+        app_identifier=None,
+        scope="read_thermostat",
+    )
+    module.apply_creds_file(
+        args,
+        creds,
+        argv=["--client-id", "cli-client", "--scope", "read_thermostat"],
+    )
+
+    assert args.client_id == "cli-client"
+    assert args.client_secret == "file-secret"
+    assert args.username == "user@example.invalid"
+    assert args.password == "file-password"
+    assert args.user_prefix == "sdbg"
+    assert args.app_version == "2.4.5.0"
+    assert args.app_identifier == "app_thermostat_sdbg"
     assert args.scope == "read_thermostat"

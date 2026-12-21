@@ -225,6 +225,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=Path("migo-readonly-dump.json"),
     )
     parser.add_argument(
+        "--creds",
+        type=Path,
+        help="Optional KEY=VALUE credential file (for example migo-creds.txt)",
+    )
+    parser.add_argument(
         "--days",
         type=int,
         default=1,
@@ -236,6 +241,63 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not call getmeasure",
     )
     return parser
+
+
+def load_creds_file(path: Path) -> dict[str, str]:
+    """Read a simple KEY=VALUE credential file."""
+
+    values: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key:
+            values[key] = value
+    return values
+
+
+def _cli_has_option(option: str, argv: list[str] | None = None) -> bool:
+    """Return whether the command line explicitly contains an option."""
+
+    arguments = sys.argv[1:] if argv is None else argv
+    return any(
+        argument == option or argument.startswith(f"{option}=")
+        for argument in arguments
+    )
+
+
+def apply_creds_file(
+    args: argparse.Namespace,
+    creds: dict[str, str],
+    argv: list[str] | None = None,
+) -> None:
+    """Apply file values only where the command line did not override them."""
+
+    mapping = {
+        "client_id": "MIGO_CLIENT_ID",
+        "client_secret": "MIGO_CLIENT_SECRET",
+        "username": "MIGO_USERNAME",
+        "password": "MIGO_PASSWORD",
+        "user_prefix": "MIGO_USER_PREFIX",
+        "app_version": "MIGO_APP_VERSION",
+        "app_identifier": "MIGO_APP_IDENTIFIER",
+        "scope": "MIGO_SCOPE",
+    }
+    for attribute, key in mapping.items():
+        if _cli_has_option(f"--{attribute.replace('_', '-')}", argv):
+            continue
+        value = creds.get(key)
+        if value:
+            setattr(args, attribute, value)
 
 
 def require_value(value: str | None, label: str, *, secret: bool = False) -> str:
@@ -500,6 +562,15 @@ async def fetch_legacy_thermostatsdata(
 
 async def dump(args: argparse.Namespace) -> dict[str, Any]:
     """Perform the read-only dump."""
+
+    creds_path = args.creds
+    if creds_path is None and Path("migo-creds.txt").exists():
+        creds_path = Path("migo-creds.txt")
+    if creds_path is not None:
+        if not creds_path.exists():
+            sys.stderr.write(f"Credential file not found: {creds_path}\n")
+            raise SystemExit(2)
+        apply_creds_file(args, load_creds_file(creds_path))
 
     client_id = require_value(args.client_id, "Client ID")
     client_secret = require_value(

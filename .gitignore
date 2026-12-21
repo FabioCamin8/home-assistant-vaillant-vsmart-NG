@@ -22,3 +22,7 @@ config/*
 .venv*/
 artifacts/
 pytest-of-*/
+
+# Local MiGo read-only credentials and dumps (never commit these)
+migo-creds*.txt
+migo-readonly-dump*.json

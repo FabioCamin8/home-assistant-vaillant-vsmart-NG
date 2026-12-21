@@ -9,7 +9,7 @@
 - Make the water heater read/write MiGo DHW settings and follow the quick-action operation modes while retaining the legacy vSMART path.
 - Merge homesdata static modules, `getconfigs`, `getreadonlydevicestate` and live homestatus records in the same order as the settings web app.
 - Keep all MiGo settings reads/writes optional: an unsupported endpoint is logged at debug level and does not affect the existing thermostat, room temperature, boiler status or energy entities.
-- Add `scripts/migo_readonly_dump.py`: a read-only, scope-limited, redacting account dump for verifying fields without handing over credentials or a token. It also probes getconfigs filters, getreadonlydevicestate station/home parameters and the legacy device endpoint.
+- Add `scripts/migo_readonly_dump.py`: a read-only, scope-limited, redacting account dump for verifying fields without handing over credentials or a token. It also probes getconfigs filters, getreadonlydevicestate station/home parameters and the legacy device endpoint. Credentials can be supplied through an ignored `migo-creds.txt` template.
 - Add tests for the settings conversions, request shapes, coordinator merge, schedule helpers, quick-action writes and Home Assistant entity/platform registration. See [docs/MIGO_FEATURES.md](docs/MIGO_FEATURES.md).
 - Remaining app-only features are documented in the gap table: schedule editing, room/account management, installer pairing, contact service, thermoregulation v1 and data export.
 
