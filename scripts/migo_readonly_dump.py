@@ -41,7 +41,6 @@ ID_KEYS = {
     "schedule_id",
     "module_ids",
     "modules_bridged",
-    "linked_schedules",
     "boiler_id",
     "parent_id",
 }
@@ -154,6 +153,40 @@ class Redactor:
                         if isinstance(item_value, (dict, list))
                         else "[redacted]"
                     )
+                elif item_key == "capabilities" and isinstance(item_value, list):
+                    result[item_key] = [
+                        {
+                            capability_key: (
+                                capability_value
+                                if capability_key == "name"
+                                else self.redact(
+                                    capability_value, capability_key
+                                )
+                            )
+                            for capability_key, capability_value in capability.items()
+                        }
+                        if isinstance(capability, dict)
+                        else self.redact(capability, item_key)
+                        for capability in item_value
+                    ]
+                elif item_key == "linked_schedules":
+                    if isinstance(item_value, list):
+                        result[item_key] = [
+                            {
+                                label: self._id_value(schedule_id, item_key)
+                                for label, schedule_id in entry.items()
+                            }
+                            if isinstance(entry, dict)
+                            else self.redact(entry, item_key)
+                            for entry in item_value
+                        ]
+                    elif isinstance(item_value, dict):
+                        result[item_key] = {
+                            label: self._id_value(schedule_id, item_key)
+                            for label, schedule_id in item_value.items()
+                        }
+                    else:
+                        result[item_key] = self.redact(item_value, item_key)
                 else:
                     result[item_key] = self.redact(item_value, item_key)
             return result
@@ -293,6 +326,178 @@ def find_measure_pairs(homes_data: dict[str, Any]) -> list[tuple[str, str]]:
     return pairs
 
 
+def find_home_module_ids(
+    home: dict[str, Any],
+) -> tuple[list[str], list[str]]:
+    """Return (gateway ids, thermostat ids) for one raw home."""
+
+    modules = [module for module in home.get("modules", []) if isinstance(module, dict)]
+    gateways = [
+        module.get("id")
+        for module in modules
+        if module.get("type") == "NAVaillant" and module.get("id")
+    ]
+    thermostats = [
+        module.get("id")
+        for module in modules
+        if module.get("type") == "NAThermVaillant" and module.get("id")
+    ]
+    return gateways, thermostats
+
+
+async def probe_getconfigs_variants(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    home_id: str,
+    gateway_id: str | None,
+    thermostat_ids: list[str],
+) -> dict[str, Any]:
+    """Probe read-only getconfigs filters used by the native/web clients."""
+
+    thermostat = thermostat_ids[0] if thermostat_ids else None
+    module_ids = [module_id for module_id in (gateway_id, thermostat) if module_id]
+    device_types = ["NAVaillant", "NAThermVaillant"]
+    variants: dict[str, Any] = {}
+    variants["post_device_types_list"] = await request_json(
+        client,
+        "POST",
+        "/syncapi/v1/getconfigs",
+        headers=headers,
+        json_body={"home_id": home_id, "device_types": device_types},
+    )
+    variants["post_device_types_json"] = await request_json(
+        client,
+        "POST",
+        "/syncapi/v1/getconfigs",
+        headers=headers,
+        json_body={
+            "home_id": home_id,
+            "device_types": json.dumps(device_types),
+        },
+    )
+    variants["get_device_types_json"] = await request_json(
+        client,
+        "GET",
+        "/syncapi/v1/getconfigs",
+        headers=headers,
+        params={
+            "home_id": home_id,
+            "device_types": json.dumps(device_types),
+        },
+    )
+    variants["post_module_ids_list"] = await request_json(
+        client,
+        "POST",
+        "/syncapi/v1/getconfigs",
+        headers=headers,
+        json_body={"home_id": home_id, "module_ids": module_ids},
+    )
+    variants["post_module_ids_json"] = await request_json(
+        client,
+        "POST",
+        "/syncapi/v1/getconfigs",
+        headers=headers,
+        json_body={
+            "home_id": home_id,
+            "module_ids": json.dumps(module_ids),
+        },
+    )
+    variants["get_module_ids_json"] = await request_json(
+        client,
+        "GET",
+        "/syncapi/v1/getconfigs",
+        headers=headers,
+        params={
+            "home_id": home_id,
+            "module_ids": json.dumps(module_ids),
+        },
+    )
+    return variants
+
+
+async def probe_readonly_variants(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    home_id: str,
+    gateway_id: str | None,
+) -> dict[str, Any]:
+    """Probe read-only getreadonlydevicestate parameters/paths."""
+
+    station_id = gateway_id or ""
+    variants: dict[str, Any] = {}
+    for label, json_body in (
+        ("post_station_id", {"station_id": station_id}),
+        ("post_home_id", {"home_id": home_id}),
+        (
+            "post_station_home",
+            {"station_id": station_id, "home_id": home_id},
+        ),
+    ):
+        variants[label] = await request_json(
+            client,
+            "POST",
+            "/syncapi/v1/getreadonlydevicestate",
+            headers=headers,
+            json_body=json_body,
+        )
+    variants["get_station_id"] = await request_json(
+        client,
+        "GET",
+        "/syncapi/v1/getreadonlydevicestate",
+        headers=headers,
+        params={"station_id": station_id},
+    )
+    variants["get_home_id"] = await request_json(
+        client,
+        "GET",
+        "/syncapi/v1/getreadonlydevicestate",
+        headers=headers,
+        params={"home_id": home_id},
+    )
+    variants["api_post_station_id"] = await request_json(
+        client,
+        "POST",
+        "/api/getreadonlydevicestate",
+        headers=headers,
+        json_body={"station_id": station_id},
+    )
+    variants["api_get_station_id"] = await request_json(
+        client,
+        "GET",
+        "/api/getreadonlydevicestate",
+        headers=headers,
+        params={"station_id": station_id},
+    )
+    return variants
+
+
+async def fetch_legacy_thermostatsdata(
+    client: httpx.AsyncClient, access_token: str
+) -> dict[str, Any]:
+    """Read the legacy vSMART device endpoint used by the integration."""
+
+    try:
+        response = await client.post(
+            "https://api.netatmo.com/api/getthermostatsdata",
+            data={
+                "device_type": "NAVaillant",
+                "data_amount": "app",
+                "sync_device_id": "all",
+                "access_token": access_token,
+            },
+            headers={"Accept": "*/*"},
+            timeout=30.0,
+        )
+    except httpx.HTTPError as err:
+        return {"__error__": {"status": None, "type": type(err).__name__}}
+    if response.status_code >= 400:
+        return {"__error__": {"status": response.status_code}}
+    try:
+        return response.json()
+    except ValueError:
+        return {"__error__": {"status": response.status_code, "type": "non_json"}}
+
+
 async def dump(args: argparse.Namespace) -> dict[str, Any]:
     """Perform the read-only dump."""
 
@@ -382,7 +587,7 @@ async def dump(args: argparse.Namespace) -> dict[str, Any]:
                     "IDs, names, emails, locations and secrets are replaced "
                     "with stable tokens or [redacted]."
                 ),
-                "token": token_metadata,
+                "token_metadata": token_metadata,
             },
             "homesdata": homes_data,
             "homes": [],
@@ -393,6 +598,8 @@ async def dump(args: argparse.Namespace) -> dict[str, Any]:
             if not isinstance(home, dict) or not home.get("id"):
                 continue
             home_id = home["id"]
+            gateways, thermostats = find_home_module_ids(home)
+            gateway_id = gateways[0] if gateways else None
             configs = await read_post_or_get(
                 client,
                 "/syncapi/v1/getconfigs",
@@ -429,15 +636,38 @@ async def dump(args: argparse.Namespace) -> dict[str, Any]:
                 headers=headers,
                 json_body={"home_id": home_id},
             )
+            config_variants = await probe_getconfigs_variants(
+                client, headers, home_id, gateway_id, thermostats
+            )
+            readonly_variants = await probe_readonly_variants(
+                client, headers, home_id, gateway_id
+            )
             output["homes"].append(
                 {
                     "home_id": home_id,
                     "getconfigs": configs,
+                    "getconfigs_variants": config_variants,
                     "getreadonlydevicestate": readonly,
+                    "getreadonlydevicestate_variants": readonly_variants,
                     "homestatus": status,
                     "gethomeusers": users,
                 }
             )
+
+        output["getthermostatsdata_legacy"] = (
+            await fetch_legacy_thermostatsdata(client, access_token)
+        )
+        output["getthermostatsdata_app"] = await request_json(
+            client,
+            "POST",
+            "/api/getthermostatsdata",
+            headers=headers,
+            json_body={
+                "device_type": "NAVaillant",
+                "data_amount": "app",
+                "sync_device_id": "all",
+            },
+        )
 
         if not args.no_measure:
             pairs = find_measure_pairs(homes_data)

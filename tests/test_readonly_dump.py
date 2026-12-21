@@ -31,6 +31,9 @@ def test_redactor_replaces_identifiers_but_keeps_settings():
                 "module_name": "Boiler",
                 "heating_curve_slope": 26,
                 "boiler_error": ["maintenance"],
+                "capabilities": [
+                    {"name": "heating_curve", "available": True}
+                ],
             }
         ],
         "linked_schedules": {"therm-id": "event-id"},
@@ -50,7 +53,10 @@ def test_redactor_replaces_identifiers_but_keeps_settings():
     assert result["modules"][0]["module_name"] == "name_2"
     assert result["modules"][0]["heating_curve_slope"] == 26
     assert result["modules"][0]["boiler_error"] == ["maintenance"]
-    assert result["linked_schedules"] == {"id_3": "id_4"}
+    assert result["modules"][0]["capabilities"] == [
+        {"name": "heating_curve", "available": True}
+    ]
+    assert result["linked_schedules"] == {"therm-id": "id_3"}
 
 
 def test_find_measure_pairs_uses_gateway_thermostat_ids():

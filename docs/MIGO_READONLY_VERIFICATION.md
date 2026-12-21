@@ -29,6 +29,10 @@ The script reads:
 - `syncapi/v1/homestatus`
 - `api/gethomeusers`
 - `api/getmeasure` (energy/boiler-runtime types, last day by default)
+- read-only probes for `getconfigs` filters (`device_types`/`module_ids` as
+  list and JSON-string forms), `getreadonlydevicestate` with
+  `station_id`/`home_id` and both sync/api paths, and the legacy
+  `getthermostatsdata` endpoint
 
 It never calls a write endpoint. The generated file can be reviewed before it
 is shared. Even the token is excluded from the file; only its reported scope
@@ -45,6 +49,8 @@ This dump is enough to verify:
   reachability) the account/device actually exposes;
 - the schedule/timetable/event-schedule structure (`schedules`,
   `linked_schedules`, zones, `dhw_enabled`);
+- the capability names and linked-schedule label names (redacted IDs keep
+  their relationships);
 - the module/room topology and measurement response shapes;
 - the fields available in `gethomeusers` (roles, but not the actual emails).
 
