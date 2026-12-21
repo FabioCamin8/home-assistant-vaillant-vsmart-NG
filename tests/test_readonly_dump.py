@@ -130,6 +130,31 @@ def test_redactor_handles_module_id_lists_without_corrupting_modules():
     assert result["modules"] == [{"id": "id_4", "name": "name_1"}]
 
 
+def test_redactor_hides_coordinates_and_altitude():
+    """Home/place coordinates and altitude must not survive in the dump."""
+
+    redactor = module.Redactor()
+    result = redactor.redact(
+        {
+            "coordinates": [1.2, 3.4],
+            "altitude": 100,
+            "place": {
+                "location": [1.2, 3.4],
+                "altitude": 100,
+                "country_name": "Italy",
+            },
+        }
+    )
+
+    assert result["coordinates"] == "[redacted]"
+    assert result["altitude"] == "[redacted]"
+    assert result["place"] == {
+        "location": "[redacted]",
+        "altitude": "[redacted]",
+        "country_name": "[redacted]",
+    }
+
+
 def test_script_contains_no_write_endpoint():
     """The helper must remain read-only at the source level."""
 

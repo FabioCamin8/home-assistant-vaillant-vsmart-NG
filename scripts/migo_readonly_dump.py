@@ -74,6 +74,8 @@ LOCATION_KEYS = {
     "location",
     "place",
     "coords",
+    "coordinates",
+    "altitude",
     "city",
     "street",
     "zip",

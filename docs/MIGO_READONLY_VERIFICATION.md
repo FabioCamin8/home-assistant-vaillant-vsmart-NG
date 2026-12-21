@@ -131,8 +131,9 @@ persisted read.
 
 The same dump exposed a redaction bug in the helper: some recent captures
 contained unredacted boiler serials, MAC-keyed `house_models` keys,
-room-module MACs and MongoDB `$oid` values. The redactor now removes these
-and the affected files have additionally redacted `*-clean.json` copies.
+room-module MACs, home/place coordinates, altitude and MongoDB `$oid` values.
+The redactor now removes these and the affected files have additionally
+redacted `*-clean.json` copies.
 
 ## Option B — give a read-only OAuth token
 
