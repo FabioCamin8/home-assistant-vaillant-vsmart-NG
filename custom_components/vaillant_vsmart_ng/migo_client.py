@@ -14,7 +14,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from vaillant_netatmo_api_ng import Home, HomeStatus, NonOkResponseException, ThermostatClient
+from vaillant_netatmo_api_ng import (
+    Home,
+    HomeStatus,
+    NonOkResponseException,
+    RequestClientException,
+    ThermostatClient,
+)
+from vaillant_netatmo_api_ng.errors import client_error_handler
 from vaillant_netatmo_api_ng.homestatus import parse_home_status_snapshot
 
 from .migo_features import (
@@ -42,6 +49,7 @@ _SET_ROOM_MEASURE_OFFSET_PATH = "api/setroommeasureoffset"
 _CHANGE_DEVICE_BEHAVIOR_PATH = "api/changedevicebehavior"
 _SET_STATE_PATH = "syncapi/v1/setstate"
 _SWITCH_HOME_SCHEDULE_PATH = "api/switchhomeschedule"
+_API_HOST = "https://app.netatmo.net/"
 
 # Mirrors the upstream ThermostatClient's homesdata payload. The app identifier
 # is deliberately left unchanged so existing vSMART/MiGo authentication keeps
@@ -101,7 +109,14 @@ class MigoThermostatClient(ThermostatClient):
         """
 
         data = {"home_id": home_id}
-        body = await self._post(_HOME_CONFIGS_PATH, json=data)
+        try:
+            body = await self._post(_HOME_CONFIGS_PATH, json=data)
+        except RequestClientException as ex:
+            if not self._method_not_allowed(ex):
+                raise
+            body = await self._get_sync(
+                _HOME_CONFIGS_PATH, {"home_id": home_id}
+            )
         payload = body.get("body")
         return payload if isinstance(payload, dict) else {}
 
@@ -113,7 +128,12 @@ class MigoThermostatClient(ThermostatClient):
         algorithm values.
         """
 
-        body = await self._post(_READONLY_DEVICE_STATE_PATH, json={})
+        try:
+            body = await self._post(_READONLY_DEVICE_STATE_PATH, json={})
+        except RequestClientException as ex:
+            if not self._method_not_allowed(ex):
+                raise
+            body = await self._get_sync(_READONLY_DEVICE_STATE_PATH)
         payload = body.get("body")
         modules: Any
         if isinstance(payload, dict):
@@ -127,6 +147,36 @@ class MigoThermostatClient(ThermostatClient):
         if not isinstance(modules, list):
             return []
         return [module for module in modules if isinstance(module, dict)]
+
+    @staticmethod
+    def _method_not_allowed(ex: RequestClientException) -> bool:
+        """Return whether the failed POST failed with HTTP 405."""
+
+        response = ex.response
+        return (
+            isinstance(response, dict)
+            and response.get("status_code") == 405
+        )
+
+    async def _get_sync(
+        self, path: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Fallback GET for sync reads that reject POST with 405.
+
+        A JSON content type makes the inherited ThermostatAuth attach the
+        Bearer token instead of the legacy form access_token.
+        """
+
+        with client_error_handler():
+            response = await self._client.get(
+                f"{_API_HOST}{path}",
+                params=params,
+                headers={"content-type": "application/json"},
+                auth=self._auth,
+                timeout=15.0,
+            )
+            response.raise_for_status()
+            return response.json()
 
     async def async_get_home_status_with_power(
         self, home_id: str

@@ -5,10 +5,11 @@ from __future__ import annotations
 import importlib.util
 import sys
 import types
+from datetime import timedelta
 from pathlib import Path
 
-from httpx import AsyncClient
-from vaillant_netatmo_api_ng import TokenStore
+from httpx import AsyncClient, Request, Response
+from vaillant_netatmo_api_ng import RequestClientException, TokenStore
 
 
 def _load_modules():
@@ -415,3 +416,44 @@ async def test_quick_action_payloads():
             {"home_id": "home", "schedule_id": "schedule"},
         ),
     ]
+
+
+class FallbackClient(FakeClient):
+    """Client whose POST returns 405 and whose GET returns a config body."""
+
+    def __init__(self):
+        """Initialize the fallback recorder."""
+
+        super().__init__()
+        self.get_calls = []
+
+    async def _post(self, path, data=None, json=None):
+        """Reject POST with HTTP 405."""
+
+        request = Request("POST", f"https://app.netatmo.net/{path}")
+        response = Response(405, request=request)
+        response._elapsed = timedelta(0)
+        raise RequestClientException(
+            "method not allowed",
+            request,
+            response,
+        )
+
+    async def _get_sync(self, path, params=None):
+        """Record the fallback GET."""
+
+        self.get_calls.append((path, params))
+        return {"status": "ok", "body": {"home": {"id": "home"}}}
+
+
+async def test_getconfigs_falls_back_to_get_on_405():
+    """Sync reads retry with GET when POST is not allowed."""
+
+    client = FallbackClient()
+    try:
+        config = await client.async_get_home_config("home")
+    finally:
+        await _close(client)
+
+    assert config == {"home": {"id": "home"}}
+    assert client.get_calls == [("syncapi/v1/getconfigs", {"home_id": "home"})]

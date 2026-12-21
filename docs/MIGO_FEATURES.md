@@ -280,6 +280,10 @@ getreadonlydevicestate → homestatus (live). Room records merge the same way.
 This is the order the MiGo settings web app uses, with live status taking
 precedence over stale configuration.
 
+Both sync reads use POST JSON first and fall back to a Bearer-authenticated GET
+if the endpoint answers 405, covering the web app's GET usage without giving up
+the native app's POST behaviour.
+
 All MiGo settings calls are optional. A failure is logged at debug level and
 does not affect legacy thermostat control, room temperatures or boiler status.
 
@@ -297,7 +301,7 @@ Ran in this workspace:
 - `python -m py_compile` over the integration.
 - `ruff check custom_components/vaillant_vsmart_ng` — all checks passed.
 - `pytest` under Home Assistant 2025.12.5 (Python 3.13) for the new tests and
-  the maintainable existing tests — 150 passed. The new files alone are 41
+  the maintainable existing tests — 151 passed. The new files alone are 42
   tests; the additional entity/platform tests exercise Home Assistant
   `CoordinatorEntity` and platform registration without a real cloud account.
 - Four legacy test modules (`test_api.py`, `test_config_flow.py`,
@@ -310,9 +314,9 @@ Not verified:
 - No live MiGo account or boiler was available. Authentication, endpoint
   availability and the exact account-specific field names for
   `heating_curve_slope` were not tested against the cloud.
-- The `syncapi/v1/getreadonlydevicestate` request is sent as POST JSON. The
-  web app uses GET; Netatmo's sync API accepts POST for its other read
-  endpoints, but this specific method has not been confirmed live.
+- The `syncapi/v1/getreadonlydevicestate` and `getconfigs` reads try POST JSON
+  first and fall back to GET only on HTTP 405. The web app uses GET; both
+  methods were not confirmed live against this account.
 - MiGo quick-action writes (`sethomedata` therm_mode/temperature_control_mode
   and `setstate` room modes) use the shapes documented by the settings web
   app and the `ha-migo-netatmo` reference, but were not exercised against a

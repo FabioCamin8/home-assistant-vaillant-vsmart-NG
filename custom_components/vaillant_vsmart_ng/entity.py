@@ -288,8 +288,11 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
             static_module_configs: dict[str, dict] = {}
             for raw_home in home_settings.values():
                 for module in raw_home.get("modules") or []:
-                    if isinstance(module, dict) and isinstance(module.get("id"), str):
-                        static_module_configs[module["id"]] = dict(module)
+                    if not isinstance(module, dict):
+                        continue
+                    module_id = module.get("id") or module.get("_id")
+                    if isinstance(module_id, str):
+                        static_module_configs[module_id] = dict(module)
 
             # Homestatus is optional: failure must not affect boiler controls
             # or other entities. Legacy temperatures and boiler states remain fallback.
