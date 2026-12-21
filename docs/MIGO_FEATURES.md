@@ -5,6 +5,9 @@ the Vaillant settings web application that the app opens in a WebView. It also
 documents the MiGo-specific additions in this fork of
 [home-assistant-vaillant-vsmart-NG](https://github.com/LEOSCHUMY/home-assistant-vaillant-vsmart-NG).
 
+Fork: [FabioCamin8/home-assistant-vaillant-vsmart-NG](https://github.com/FabioCamin8/home-assistant-vaillant-vsmart-NG)
+(release `v0.3.0`).
+
 ## Method
 
 - Input: `MiGo.+Your+Heating+Assistant_2.4.5.0_APKPure.xapk`
