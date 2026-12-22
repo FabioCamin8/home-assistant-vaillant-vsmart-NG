@@ -37,6 +37,18 @@ Additional improvements include:
 
 Polling occurs approximately every five minutes. Available entities and controls depend on your equipment and API capabilities.
 
+### Boiler operating modes (0.2.3)
+
+Use `water_heater.set_operation_mode` on the **water heater** entity to change the boiler's system mode.
+
+| Operation | Boiler mode |
+| --- | --- |
+| `heating` | Winter (heating and domestic hot water) |
+| `hot_water_only` | Summer (domestic hot water only) |
+| `stand_by` | Frost protection |
+
+The climate entity's `auto` and `heat` settings control the room schedule and manual setpoint separately. Changing the boiler mode can interrupt space heating. Check the result in the official app and allow time for the next poll. If the boiler reports no usable thermostat ID or multiple distinct thermostat IDs, the integration raises an error before sending a command.
+
 ### Manual setpoint end time
 
 Starting with version `0.2.2`, the climate entity exposes `setpoint_end_time`

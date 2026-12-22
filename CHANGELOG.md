@@ -1,5 +1,13 @@
 # Changelog — Home Assistant Vaillant vSMART NG
 
+## 0.2.3 — Boiler operating modes
+
+- Fix water heater commands that the cloud accepted without changing the boiler's system mode. The integration now uses `setsystemmode` for winter, summer and frost protection.
+- Select the thermostat by type and ID regardless of module order. Skip the write and report an error if no unique thermostat ID is available.
+- Use `vaillant-netatmo-api-ng==0.5.0` for both domains. The minimum Home Assistant version remains 2024.5.
+- Thanks to [@LeoAlioth](https://github.com/LeoAlioth) for [#44](https://github.com/LEOSCHUMY/home-assistant-vaillant-vsmart-NG/pull/44) and for verifying all three modes on a single-thermostat vSMART.
+- The maintainer independently tested the Marketplace beta with library 0.5.0. All three modes matched the Vaillant app, the domestic hot water setpoint stayed at 45 °C, and winter mode was restored. Multiple thermostats on one boiler were tested with mocks only.
+
 ## 0.2.2 — Manual setpoint end time
 
 - Expose the cloud-reported end of a manual temperature override as the climate entity's `setpoint_end_time` attribute in ISO 8601 UTC. The value is `None` when the schedule is active or the deadline is unavailable.

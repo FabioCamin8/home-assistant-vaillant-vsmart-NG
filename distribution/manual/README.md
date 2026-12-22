@@ -22,7 +22,7 @@ This repository is **not a second HACS catalog entry** and does not transfer exi
 - Confirm the existing domain is `vaillant_vsmart` and record its integration/library versions and entity IDs.
 - Keep the existing Home Assistant integration entry; do not delete it or add a replacement entry merely to update files.
 - For a working system, retain a restorable HA backup and a copy of the existing component outside `custom_components`.
-- Read the release notes before proceeding. Version 0.2.2 requires `vaillant-netatmo-api-ng==0.4.0`.
+- Read the release notes before proceeding. Version `@@VERSION@@` requires `vaillant-netatmo-api-ng==0.5.0`.
 
 **If Marketplace/HACS currently manages this directory:** file replacement alone does not transfer update ownership. Do not use a delete-and-uninstall action that removes the existing configuration. Do not use the old repository's install/update/uninstall controls to manage the manually replaced copy. A supported management-transfer procedure has not been validated; the historical [migration report](https://github.com/LEOSCHUMY/home-assistant-vaillant-vsmart-NG/blob/hacs/MIGRATION.md) describes an experimental workaround, not a general recommendation. Do not assume this repository makes that transfer automatic.
 
