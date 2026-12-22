@@ -37,7 +37,7 @@ Additional improvements include:
 
 Polling occurs approximately every five minutes. Available entities and controls depend on your equipment and API capabilities.
 
-### Boiler operating modes (0.2.3-beta.1)
+### Boiler operating modes (0.2.3)
 
 Use `water_heater.set_operation_mode` on the **water heater** entity to change the boiler's system mode.
 
