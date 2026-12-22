@@ -38,7 +38,8 @@ Every coordinator refresh (about five minutes) performs:
 2. `POST api/homesdata` with `home_id` and `detailed_config=true`, once per
    home — returns the manual heating settings of the boiler module
    (`heating_curve_slope`, `therm_heating_algorithm`, `pid_algo_period`,
-   `simple_heating_algo_deadband`). The result is merged into the raw home.
+   `simple_heating_algo_deadband`). Its fields are added to the raw home;
+   fields the base `homesdata` already has are kept.
 3. `api/getthermostatsdata` — unchanged legacy device data.
 4. `POST syncapi/v1/homestatus`, once per home — the library's validated
    snapshot is reused; the same response also provides raw room fields
@@ -47,6 +48,12 @@ Every coordinator refresh (about five minutes) performs:
 5. `POST syncapi/v1/getconfigs`, once per home — module and room settings
    (DHW setpoint/limits, DHW always-on, room temperature offsets).
 6. `POST syncapi/v1/getreadonlydevicestate` — read-only module state.
+
+Steps 2 and 5 are settings reads. Their results are kept for 30 minutes and
+reused by the refreshes in between, so most refreshes of a MiGo home add only
+step 6 to the vSMART requests. A failed read is not kept and is retried at the
+next refresh. Steps 1 and 4 already carry the other MiGo fields and need no
+extra request.
 
 Module records are merged in this order, later sources winning:
 detailed `homesdata` → `getconfigs` → `getreadonlydevicestate` → `homestatus`.

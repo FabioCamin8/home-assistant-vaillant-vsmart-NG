@@ -208,6 +208,74 @@ async def test_homes_snapshot_merges_detailed_config():
     )
 
 
+async def test_settings_reads_are_cached_between_refreshes(monkeypatch):
+    """Detailed homesdata and getconfigs are re-read only when stale or invalidated."""
+
+    now = [1000.0]
+    monkeypatch.setattr(migo_client.time, "monotonic", lambda: now[0])
+    base_response = {
+        "status": "ok",
+        "body": {
+            "homes": [
+                {
+                    "id": "home",
+                    "therm_mode": "schedule",
+                    "modules": [{"id": "gateway", "type": "NAVaillant"}],
+                }
+            ]
+        },
+    }
+    detailed_response = {
+        "status": "ok",
+        "body": {
+            "homes": [
+                {
+                    "id": "home",
+                    "therm_mode": "away",
+                    "therm_heating_type": "radiator",
+                    "modules": [{"id": "gateway", "heating_curve_slope": 5}],
+                }
+            ]
+        },
+    }
+    client = DetailedFakeClient(
+        {
+            "api/homesdata": base_response,
+            "syncapi/v1/getconfigs": {"status": "ok", "body": {"home": {"id": "home"}}},
+        },
+        detailed_response,
+    )
+
+    def counts():
+        detailed = sum(
+            1 for call in client.calls if isinstance(call[2], dict) and call[2].get("detailed_config")
+        )
+        configs = sum(1 for call in client.calls if call[0] == "syncapi/v1/getconfigs")
+        return detailed, configs
+
+    try:
+        for _ in range(3):
+            _, raw_homes = await client.async_get_homes_data_with_raw()
+            await client.async_get_home_config("home")
+        assert counts() == (1, 1)
+        # Fresh base data wins over the cached detailed record.
+        assert raw_homes[0]["therm_mode"] == "schedule"
+        assert raw_homes[0]["therm_heating_type"] == "radiator"
+        assert raw_homes[0]["modules"][0]["heating_curve_slope"] == 5
+
+        now[0] += migo_client.SETTINGS_MAX_AGE
+        await client.async_get_homes_data_with_raw()
+        await client.async_get_home_config("home")
+        assert counts() == (2, 2)
+
+        client.invalidate_settings()
+        await client.async_get_homes_data_with_raw()
+        await client.async_get_home_config("home")
+        assert counts() == (3, 3)
+    finally:
+        await _close(client)
+
+
 async def test_homestatus_extracts_heating_power_request():
     """The same homestatus response yields the validated snapshot and power."""
 

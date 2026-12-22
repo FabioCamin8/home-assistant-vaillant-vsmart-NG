@@ -11,6 +11,7 @@ Auth, token refresh and retries are inherited from ThermostatClient.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from vaillant_netatmo_api_ng import (
@@ -39,6 +40,10 @@ _API_HOST = "https://app.netatmo.net/"
 _APP_IDENTIFIER = "app_thermostat_vaillant"
 _APP_IDENTIFIER_SDBG = "app_thermostat_sdbg"
 
+# Settings reads (detailed homesdata, getconfigs) change rarely; refresh them
+# at most this often instead of on every five-minute coordinator refresh.
+SETTINGS_MAX_AGE = 30 * 60
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -66,12 +71,27 @@ class MigoThermostatClient(ThermostatClient):
         self._app_identifier = app_identifier_for_client(
             getattr(token_store, "_client_id", None)
         )
+        self._settings_cache: dict[tuple[str, str], tuple[float, Any]] = {}
 
     @property
     def app_identifier(self) -> str:
         """Return the app_identifier sent with MiGo API requests."""
 
         return self._app_identifier
+
+    def invalidate_settings(self) -> None:
+        """Drop cached settings reads so the next refresh fetches them again."""
+
+        self._settings_cache.clear()
+
+    def _cached_setting(self, kind: str, home_id: str) -> Any | None:
+        entry = self._settings_cache.get((kind, home_id))
+        if entry is None or time.monotonic() - entry[0] >= SETTINGS_MAX_AGE:
+            return None
+        return entry[1]
+
+    def _store_setting(self, kind: str, home_id: str, value: Any) -> None:
+        self._settings_cache[(kind, home_id)] = (time.monotonic(), value)
 
     async def async_get_homes_data_with_raw(self) -> tuple[list[Home], list[dict[str, Any]]]:
         """Fetch homes and return both parsed Home objects and their raw dicts.
@@ -119,36 +139,37 @@ class MigoThermostatClient(ThermostatClient):
             home_id = raw_home.get("id")
             if not isinstance(home_id, str) or not home_id:
                 continue
-            try:
-                detailed_body = await self._post(
-                    _HOMES_DATA_PATH,
-                    json={"home_id": home_id, "detailed_config": True},
-                )
-            except (RequestClientException, NonOkResponseException):
-                _LOGGER.debug("MiGo detailed homesdata unavailable")
-                continue
-            if (
-                not isinstance(detailed_body, dict)
-                or detailed_body.get("status") != "ok"
-            ):
-                _LOGGER.debug("MiGo detailed homesdata unavailable")
-                continue
-            detailed_payload = detailed_body.get("body")
-            detailed_homes = (
-                detailed_payload.get("homes")
-                if isinstance(detailed_payload, dict)
-                else None
-            )
-            if not isinstance(detailed_homes, list):
-                continue
-            for detailed_home in detailed_homes:
-                if (
-                    isinstance(detailed_home, dict)
-                    and detailed_home.get("id") == home_id
-                ):
-                    raw_home.update(detailed_home)
-                    break
+            detailed_home = self._cached_setting("detailed", home_id)
+            if detailed_home is None:
+                detailed_home = await self._async_get_detailed_home(home_id)
+                if detailed_home is None:
+                    continue
+                self._store_setting("detailed", home_id, detailed_home)
+            _merge_detailed_home(raw_home, detailed_home)
         return homes, raw_dicts
+
+    async def _async_get_detailed_home(self, home_id: str) -> dict[str, Any] | None:
+        """Fetch one home's detailed_config homesdata record, or None."""
+
+        try:
+            detailed_body = await self._post(
+                _HOMES_DATA_PATH,
+                json={"home_id": home_id, "detailed_config": True},
+            )
+        except (RequestClientException, NonOkResponseException):
+            _LOGGER.debug("MiGo detailed homesdata unavailable")
+            return None
+        if not isinstance(detailed_body, dict) or detailed_body.get("status") != "ok":
+            _LOGGER.debug("MiGo detailed homesdata unavailable")
+            return None
+        detailed_payload = detailed_body.get("body")
+        detailed_homes = (
+            detailed_payload.get("homes") if isinstance(detailed_payload, dict) else None
+        )
+        for detailed_home in detailed_homes if isinstance(detailed_homes, list) else []:
+            if isinstance(detailed_home, dict) and detailed_home.get("id") == home_id:
+                return detailed_home
+        return None
 
     async def async_get_home_config(self, home_id: str) -> dict[str, Any]:
         """Fetch /syncapi/v1/getconfigs and return its body.
@@ -158,6 +179,9 @@ class MigoThermostatClient(ThermostatClient):
         home data.
         """
 
+        cached = self._cached_setting("configs", home_id)
+        if cached is not None:
+            return cached
         data = {"home_id": home_id}
         try:
             body = await self._post(_HOME_CONFIGS_PATH, json=data)
@@ -168,7 +192,9 @@ class MigoThermostatClient(ThermostatClient):
                 _HOME_CONFIGS_PATH, {"home_id": home_id}
             )
         payload = body.get("body")
-        return payload if isinstance(payload, dict) else {}
+        payload = payload if isinstance(payload, dict) else {}
+        self._store_setting("configs", home_id, payload)
+        return payload
 
     async def async_get_readonly_device_states(self) -> list[dict[str, Any]]:
         """Fetch /syncapi/v1/getreadonlydevicestate modules.
@@ -265,3 +291,28 @@ class MigoThermostatClient(ThermostatClient):
             extract_module_statuses(response, home_id),
         )
 
+
+def _merge_detailed_home(raw_home: dict[str, Any], detailed_home: dict[str, Any]) -> None:
+    """Add detailed_config fields to a fresh raw home without overriding it.
+
+    The detailed record may be cached, so fields the fresh base homesdata
+    already has (mode, schedules, ...) always win; modules are merged by id.
+    """
+
+    for key, value in detailed_home.items():
+        if key == "modules" and isinstance(value, list):
+            modules = raw_home.setdefault("modules", [])
+            by_id = {
+                module.get("id"): module for module in modules if isinstance(module, dict)
+            }
+            for detailed_module in value:
+                if not isinstance(detailed_module, dict):
+                    continue
+                module = by_id.get(detailed_module.get("id"))
+                if module is None:
+                    modules.append(dict(detailed_module))
+                    continue
+                for module_key, module_value in detailed_module.items():
+                    module.setdefault(module_key, module_value)
+        elif key not in raw_home:
+            raw_home[key] = value
