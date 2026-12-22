@@ -1,5 +1,11 @@
 # Changelog — Home Assistant Vaillant vSMART NG
 
+## Unreleased
+
+- Add read-only MiGo support. For entries whose client ID contains `sdbg`, the integration also reads the MiGo settings and status data and adds sensors and binary sensors: heating power request, room temperature and humidity, boiler mode, water pressure, signal strength, firmware, battery state, boiler and eBus errors, reachability, away and scheduled hot water. See [docs/MIGO.md](docs/MIGO.md).
+- MiGo entries add up to three requests per refresh for one home. The two settings reads are reused for 30 minutes, so most refreshes add one.
+- vSMART entries keep the same requests, entities and behavior.
+
 ## 0.2.3 — Boiler operating modes
 
 - Fix water heater commands that the cloud accepted without changing the boiler's system mode. The integration now uses `setsystemmode` for winter, summer and frost protection.
