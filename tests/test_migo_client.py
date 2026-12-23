@@ -11,6 +11,7 @@ import types
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
 from httpx import AsyncClient, Request, Response
 from vaillant_netatmo_api_ng import (
     NetworkTimeoutException,
@@ -617,6 +618,73 @@ async def test_backoff_resets_after_success_and_caps_at_sixty_minutes(monkeypatc
             now[0] = client._backoff_until
             pauses.append(await read())
         assert pauses == [600, 1200, 2400, 3600, 3600, 3600]
+    finally:
+        await _close(client)
+
+
+_READONLY = "syncapi/v1/getreadonlydevicestate"
+
+
+async def _rate_limited_client(monkeypatch, responses):
+    """Return a client paused once by HTTP 429, then serving the responses."""
+
+    now = [1000.0]
+    monkeypatch.setattr(migo_client.time, "monotonic", lambda: now[0])
+    client = ScriptedClient(
+        {_READONLY: [_api_error(RequestBackoffException, 429), *responses]}
+    )
+    with contextlib.suppress(RequestBackoffException):
+        await client.async_get_readonly_device_states()
+    assert client._backoff_delay == migo_client.RATE_LIMIT_BACKOFF
+    now[0] = client._backoff_until
+    return client
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"status": "error", "error": {"code": 2}},
+        {"status": "ok", "body": {"modules": {}}},
+        {"status": "error", "body": {"modules": [{"id": "test"}]}},
+        {"status": "ok", "errors": [{"code": 2}], "body": {"modules": []}},
+        {"status": "ok", "body": {"data": {"modules": "x"}}},
+    ],
+    ids=[
+        "application_error",
+        "invalid_module_collection",
+        "error_status_with_modules",
+        "errors_list",
+        "invalid_nested_modules",
+    ],
+)
+async def test_readonly_invalid_response_keeps_backoff(monkeypatch, response):
+    """An invalid response is rejected, returns no modules and keeps the delay."""
+
+    client = await _rate_limited_client(monkeypatch, [response])
+    try:
+        with pytest.raises(NonOkResponseException):
+            await client.async_get_readonly_device_states()
+        assert client._backoff_delay == migo_client.RATE_LIMIT_BACKOFF
+    finally:
+        await _close(client)
+
+
+async def test_readonly_valid_response_resets_backoff(monkeypatch):
+    """Valid shapes, an empty module list included, succeed and reset the delay."""
+
+    client = await _rate_limited_client(
+        monkeypatch,
+        [
+            {"status": "ok", "body": {"modules": []}},
+            {"status": "ok", "body": {"data": {"modules": [{"id": "gateway"}]}}},
+            {"status": "ok", "body": [{"id": "gateway"}, "noise"]},
+        ],
+    )
+    try:
+        assert await client.async_get_readonly_device_states() == []
+        assert client._backoff_delay == 0.0
+        assert await client.async_get_readonly_device_states() == [{"id": "gateway"}]
+        assert await client.async_get_readonly_device_states() == [{"id": "gateway"}]
     finally:
         await _close(client)
 

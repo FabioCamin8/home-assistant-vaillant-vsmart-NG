@@ -56,7 +56,9 @@ response that reports an error, is not valid JSON, lacks the expected body,
 describes another home, or has `modules`/`rooms` that are not lists counts as
 a failed read. A failed read is retried at the next refresh, and the last good result,
 if any, is used meanwhile. After HTTP 429 the three optional reads pause for 5
-minutes, doubling on each further 429 up to 60 minutes. Steps 1 and 4 already carry the other MiGo fields and need no
+minutes, doubling on each further 429 up to 60 minutes. Step 6 is checked the
+same way; an empty module list is a valid result, and only a valid response
+resets the 429 backoff to its first step. Steps 1 and 4 already carry the other MiGo fields and need no
 extra request.
 
 Module records are merged in this order, later sources winning:

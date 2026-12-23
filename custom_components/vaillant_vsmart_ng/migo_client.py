@@ -281,25 +281,10 @@ class MigoThermostatClient(ThermostatClient):
             # Covers a 429 on the POST and on the GET fallback.
             self._note_rate_limited()
             raise
-        if not isinstance(body, dict):
-            raise NonOkResponseException(
-                "Invalid MiGo getreadonlydevicestate response",
-                path=_READONLY_DEVICE_STATE_PATH,
-            )
+        modules = _valid_readonly_modules(body)
+        # Only a validated response counts as a successful optional read.
         self._backoff_delay = 0.0
-        payload = body.get("body")
-        modules: Any
-        if isinstance(payload, dict):
-            modules = payload.get("modules")
-            if modules is None and isinstance(payload.get("data"), dict):
-                modules = payload["data"].get("modules")
-        elif isinstance(payload, list):
-            modules = payload
-        else:
-            modules = None
-        if not isinstance(modules, list):
-            return []
-        return [module for module in modules if isinstance(module, dict)]
+        return modules
 
     @staticmethod
     def _method_not_allowed(ex: RequestClientException) -> bool:
@@ -426,3 +411,34 @@ def _valid_home_config(body: Any, home_id: str) -> dict[str, Any]:
             "Invalid MiGo getconfigs response", path=_HOME_CONFIGS_PATH
         )
     return payload
+
+
+def _valid_readonly_modules(body: Any) -> list[dict[str, Any]]:
+    """Return the getreadonlydevicestate modules, or raise if unusable.
+
+    Accepted shapes: ``body.modules``, ``body.data.modules`` or ``body`` as
+    the module list. A body without modules is a valid empty result; a
+    non-OK status, ``error``/``errors`` or a non-list modules value is not.
+    """
+
+    payload = body.get("body") if isinstance(body, dict) else None
+    modules: Any = None
+    valid = (
+        isinstance(body, dict)
+        and body.get("status", "ok") == "ok"
+        and not body.get("error")
+        and not body.get("errors")
+    )
+    if valid and isinstance(payload, list):
+        modules = payload
+    elif valid and isinstance(payload, dict):
+        container = payload
+        if "modules" not in payload and isinstance(payload.get("data"), dict):
+            container = payload["data"]
+        modules = container.get("modules", [])
+    if not isinstance(modules, list):
+        raise NonOkResponseException(
+            "Invalid MiGo getreadonlydevicestate response",
+            path=_READONLY_DEVICE_STATE_PATH,
+        )
+    return [module for module in modules if isinstance(module, dict)]
