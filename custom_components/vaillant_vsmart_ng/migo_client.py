@@ -201,7 +201,8 @@ class MigoThermostatClient(ThermostatClient):
         except RequestBackoffException:
             self._note_rate_limited()
             return None
-        except (ApiException, NonOkResponseException) as ex:
+        except (ApiException, NonOkResponseException, ValueError) as ex:
+            # ValueError covers a body that is not valid JSON.
             _LOGGER.debug("MiGo detailed homesdata unavailable (%s)", type(ex).__name__)
             return None
         if not isinstance(detailed_body, dict) or detailed_body.get("status") != "ok":
@@ -213,6 +214,9 @@ class MigoThermostatClient(ThermostatClient):
         )
         for detailed_home in detailed_homes if isinstance(detailed_homes, list) else []:
             if isinstance(detailed_home, dict) and detailed_home.get("id") == home_id:
+                if not _valid_collections(detailed_home):
+                    _LOGGER.debug("MiGo detailed homesdata has an unexpected shape")
+                    return None
                 return detailed_home
         return None
 
@@ -243,10 +247,10 @@ class MigoThermostatClient(ThermostatClient):
                 if not self._method_not_allowed(ex):
                     raise
                 body = await self._get_sync(_HOME_CONFIGS_PATH, {"home_id": home_id})
-            payload = _valid_home_config(body)
+            payload = _valid_home_config(body, home_id)
         except RequestUnauthorizedException:
             raise
-        except (ApiException, NonOkResponseException) as ex:
+        except (ApiException, NonOkResponseException, ValueError) as ex:
             if isinstance(ex, RequestBackoffException):
                 self._note_rate_limited()
             if last is None:
@@ -277,6 +281,12 @@ class MigoThermostatClient(ThermostatClient):
             # Covers a 429 on the POST and on the GET fallback.
             self._note_rate_limited()
             raise
+        if not isinstance(body, dict):
+            raise NonOkResponseException(
+                "Invalid MiGo getreadonlydevicestate response",
+                path=_READONLY_DEVICE_STATE_PATH,
+            )
+        self._backoff_delay = 0.0
         payload = body.get("body")
         modules: Any
         if isinstance(payload, dict):
@@ -385,18 +395,34 @@ def _merge_detailed_home(raw_home: dict[str, Any], detailed_home: dict[str, Any]
             raw_home[key] = value
 
 
-def _valid_home_config(body: Any) -> dict[str, Any]:
-    """Return the getconfigs body, or raise if the response reports an error."""
+def _valid_collections(record: dict[str, Any]) -> bool:
+    """Return whether the record's modules/rooms, when present, are lists."""
 
+    return all(
+        key not in record or isinstance(record[key], list)
+        for key in ("modules", "rooms")
+    )
+
+
+def _valid_home_config(body: Any, home_id: str) -> dict[str, Any]:
+    """Return the getconfigs body, or raise if it is unusable for this home.
+
+    A sparse home is accepted; an empty one, one for another home id, or one
+    whose modules/rooms are not lists is not.
+    """
+
+    payload = body.get("body") if isinstance(body, dict) else None
+    home = payload.get("home") if isinstance(payload, dict) else None
     if (
-        not isinstance(body, dict)
+        not isinstance(home, dict)
         or body.get("status", "ok") != "ok"
         or body.get("error")
         or body.get("errors")
-        or not isinstance(body.get("body"), dict)
-        or not isinstance(body["body"].get("home"), dict)
+        or not home
+        or home.get("id", home_id) != home_id
+        or not _valid_collections(home)
     ):
         raise NonOkResponseException(
             "Invalid MiGo getconfigs response", path=_HOME_CONFIGS_PATH
         )
-    return body["body"]
+    return payload

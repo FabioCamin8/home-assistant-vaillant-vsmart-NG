@@ -139,7 +139,14 @@ def zone_dhw_enabled(
         ),
         None,
     )
-    if module is None and len(modules) == 1 and isinstance(modules[0], dict):
+    # A lone module record without an id is taken as the gateway's; one with
+    # another id belongs to a different gateway.
+    if (
+        module is None
+        and len(modules) == 1
+        and isinstance(modules[0], dict)
+        and "id" not in modules[0]
+    ):
         module = modules[0]
     if module is None:
         return None

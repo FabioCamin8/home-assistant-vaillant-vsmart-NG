@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import importlib.util
+import json as jsonlib
 import sys
 import types
 from datetime import timedelta
@@ -68,7 +71,8 @@ class FakeClient(MigoThermostatClient):
         """Record a call and return the canned response."""
 
         self.calls.append((path, data, json))
-        return self.responses.get(path, {"status": "ok", "body": {}})
+        # A fresh copy each time: the client merges into responses in place.
+        return copy.deepcopy(self.responses.get(path, {"status": "ok", "body": {}}))
 
 
 async def _close(client):
@@ -157,8 +161,8 @@ class DetailedFakeClient(FakeClient):
             and isinstance(json, dict)
             and json.get("detailed_config")
         ):
-            return self.detailed_response
-        return self.responses.get(path, {"status": "ok", "body": {}})
+            return copy.deepcopy(self.detailed_response)
+        return copy.deepcopy(self.responses.get(path, {"status": "ok", "body": {}}))
 
 
 async def test_homes_snapshot_merges_detailed_config():
@@ -326,11 +330,11 @@ class ScriptedClient(FakeClient):
         self.calls.append((path, data, json))
         key = "detailed" if isinstance(json, dict) and json.get("detailed_config") else path
         if key not in self.script:
-            return self.responses.get(path, {"status": "ok", "body": {}})
+            return copy.deepcopy(self.responses.get(path, {"status": "ok", "body": {}}))
         result = self.script[key].pop(0)
         if isinstance(result, Exception):
             raise result
-        return result
+        return copy.deepcopy(result)
 
     def count(self, key):
         """Return how many times a scripted read was requested."""
@@ -498,6 +502,121 @@ async def test_getconfigs_authentication_error_is_raised():
             pass
         else:
             raise AssertionError("authentication error was swallowed")
+    finally:
+        await _close(client)
+
+
+def _invalid_json():
+    return jsonlib.JSONDecodeError("Expecting value", "<html>", 0)
+
+
+async def test_scripted_responses_do_not_leak_between_reads():
+    """The base fixture is never changed by the detailed merge."""
+
+    original = copy.deepcopy(_BASE_HOMES)
+    client = ScriptedClient({"detailed": [_DETAILED_HOMES, _invalid_json()]})
+    try:
+        await client.async_get_homes_data_with_raw()
+        assert original == _BASE_HOMES
+    finally:
+        await _close(client)
+
+
+async def test_malformed_detailed_homesdata_keeps_base_data(monkeypatch):
+    """Invalid JSON or non-list collections in the detailed read are ignored."""
+
+    now = [1000.0]
+    monkeypatch.setattr(migo_client.time, "monotonic", lambda: now[0])
+    bad_rooms = {"status": "ok", "body": {"homes": [{"id": "home", "rooms": 1}]}}
+    client = ScriptedClient({"detailed": [_invalid_json(), bad_rooms]})
+    try:
+        for _ in range(2):
+            homes, raw_homes = await client.async_get_homes_data_with_raw()
+            assert [home.id for home in homes] == ["home"]
+            assert "rooms" not in raw_homes[0]
+            assert "heating_curve_slope" not in raw_homes[0]["modules"][0]
+        assert client.count("detailed") == 2
+    finally:
+        await _close(client)
+
+
+async def test_malformed_getconfigs_is_rejected_and_last_good_kept(monkeypatch):
+    """Invalid JSON, bad collections, empty or foreign homes are not cached."""
+
+    now = [1000.0]
+    monkeypatch.setattr(migo_client.time, "monotonic", lambda: now[0])
+    sparse = {"status": "ok", "body": {"home": {"id": "home", "rooms": []}}}
+    client = ScriptedClient(
+        {
+            "syncapi/v1/getconfigs": [
+                {"status": "ok", "body": {"home": {"id": "home", "modules": 1}}},
+                {"status": "ok", "body": {"home": {}}},
+                sparse,
+                _invalid_json(),
+                {"status": "ok", "body": {"home": {"id": "other", "modules": []}}},
+                {"status": "ok", "body": {"home": {"id": "home", "rooms": "x"}}},
+            ]
+        }
+    )
+    try:
+        for _ in range(2):
+            try:
+                await client.async_get_home_config("home")
+            except NonOkResponseException:
+                pass
+            else:
+                raise AssertionError("malformed getconfigs response was accepted")
+        assert await client.async_get_home_config("home") == sparse["body"]
+
+        for _ in range(3):
+            now[0] += migo_client.SETTINGS_MAX_AGE
+            assert await client.async_get_home_config("home") == sparse["body"]
+        assert client.count("syncapi/v1/getconfigs") == 6
+    finally:
+        await _close(client)
+
+
+async def test_malformed_readonly_state_raises_handled_error():
+    """A JSON list instead of an object is reported as an invalid response."""
+
+    client = ScriptedClient({"syncapi/v1/getreadonlydevicestate": [[{"id": "gateway"}]]})
+    try:
+        try:
+            await client.async_get_readonly_device_states()
+        except NonOkResponseException:
+            pass
+        else:
+            raise AssertionError("malformed read-only state was accepted")
+    finally:
+        await _close(client)
+
+
+async def test_backoff_resets_after_success_and_caps_at_sixty_minutes(monkeypatch):
+    """Any good optional read resets the pause; repeated 429s cap at 60 min."""
+
+    now = [1000.0]
+    monkeypatch.setattr(migo_client.time, "monotonic", lambda: now[0])
+    readonly = "syncapi/v1/getreadonlydevicestate"
+    client = ScriptedClient(
+        {readonly: [_api_error(RequestBackoffException, 429), _GOOD_CONFIGS]
+         + [_api_error(RequestBackoffException, 429) for _ in range(7)]}
+    )
+
+    async def read():
+        with contextlib.suppress(RequestBackoffException):
+            await client.async_get_readonly_device_states()
+        return client._backoff_until - now[0]
+
+    try:
+        assert await read() == migo_client.RATE_LIMIT_BACKOFF
+        now[0] = client._backoff_until
+        await read()  # success resets the delay
+        assert await read() == migo_client.RATE_LIMIT_BACKOFF
+        pauses = []
+        for _ in range(6):
+            now[0] = client._backoff_until
+            pauses.append(await read())
+        assert pauses == [600, 1200, 2400, 3600, 3600, 3600]
     finally:
         await _close(client)
 

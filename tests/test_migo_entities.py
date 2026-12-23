@@ -294,6 +294,30 @@ async def test_settings_authentication_error_is_raised(hass, client_cls):
         await _async_load_migo_settings(client_cls(), [home], {})
 
 
+class UnauthorizedRefreshClient(UnauthorizedConfigsClient):
+    """Client for a full refresh whose getconfigs read fails authentication."""
+
+    async def async_get_homes_data_with_raw(self):
+        """Return one home without thermostats."""
+
+        return [Home(id="home", name="Home", rooms=[])], [{"id": "home"}]
+
+    async def async_get_thermostats_data(self):
+        """Return no devices."""
+
+        return []
+
+
+async def test_refresh_turns_settings_401_into_reauth(hass):
+    """The coordinator converts a 401 from getconfigs into ConfigEntryAuthFailed."""
+
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    coordinator = VaillantCoordinator(hass, UnauthorizedRefreshClient())
+    with pytest.raises(ConfigEntryAuthFailed):
+        await coordinator._update_method()
+
+
 class DhwSettingsClient(SettingsClient):
     """Client whose getconfigs response only contains DHW fields."""
 

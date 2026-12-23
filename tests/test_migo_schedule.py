@@ -93,3 +93,14 @@ def test_zone_dhw_enabled():
     assert module.zone_dhw_enabled({"timetable": [], "zones": []}, "gateway", 0) is None
 
 
+def test_zone_dhw_enabled_single_module_needs_matching_or_missing_id():
+    """A lone module of another gateway is not used; one without an id is."""
+
+    other = event_schedule(
+        True, {"id": 0, "modules": [{"id": "other", "dhw_enabled": True}]}
+    )
+    assert module.zone_dhw_enabled(other, "gateway", 0) is None
+    anonymous = event_schedule(True, {"id": 0, "modules": [{"dhw_enabled": True}]})
+    assert module.zone_dhw_enabled(anonymous, "gateway", 0) is True
+
+
