@@ -14,6 +14,7 @@ from vaillant_netatmo_api_ng import (
     NonOkResponseException,
     RequestBackoffException,
     RequestClientException,
+    RequestUnauthorizedException,
     TokenStore,
 )
 
@@ -366,9 +367,11 @@ async def test_detailed_homesdata_timeout_keeps_base_data(monkeypatch):
         await _close(client)
 
 
-async def test_getconfigs_application_error_is_not_cached():
+async def test_getconfigs_application_error_is_not_cached(monkeypatch):
     """An HTTP 200 response carrying an error is raised, not cached as empty."""
 
+    now = [1000.0]
+    monkeypatch.setattr(migo_client.time, "monotonic", lambda: now[0])
     error_body = {"status": "ok", "error": {"code": 2, "message": "Invalid access"}}
     client = ScriptedClient(
         {
@@ -391,9 +394,8 @@ async def test_getconfigs_application_error_is_not_cached():
         assert await client.async_get_home_config("home") == _GOOD_CONFIGS["body"]
         assert client.count("syncapi/v1/getconfigs") == 3
 
-        # A later failure returns the last good data and is retried next time.
-        client.invalidate_settings()
-        client._settings_cache[("configs", "home")] = (0.0, _GOOD_CONFIGS["body"])
+        # Once stale, a failed re-read returns the last good data.
+        now[0] += migo_client.SETTINGS_MAX_AGE
         assert await client.async_get_home_config("home") == _GOOD_CONFIGS["body"]
         assert client.count("syncapi/v1/getconfigs") == 4
     finally:
@@ -437,6 +439,65 @@ async def test_rate_limit_pauses_optional_reads_with_backoff(monkeypatch):
         _, raw_homes = await client.async_get_homes_data_with_raw()
         assert raw_homes[0]["modules"][0]["heating_curve_slope"] == 5
         assert await client.async_get_home_config("home") == _GOOD_CONFIGS["body"]
+    finally:
+        await _close(client)
+
+
+async def test_rate_limit_on_get_fallback_starts_backoff(monkeypatch):
+    """HTTP 405 on the POST, then 429 on the GET fallback, still pauses reads."""
+
+    now = [1000.0]
+    monkeypatch.setattr(migo_client.time, "monotonic", lambda: now[0])
+    client = ScriptedClient(
+        {
+            "syncapi/v1/getreadonlydevicestate": [
+                _api_error(RequestClientException, 405)
+            ],
+            "syncapi/v1/getconfigs": [_api_error(RequestClientException, 405)],
+        }
+    )
+    gets = []
+
+    async def get_sync(path, params=None):
+        gets.append(path)
+        raise _api_error(RequestBackoffException, 429)
+
+    monkeypatch.setattr(client, "_get_sync", get_sync)
+    try:
+        for read in (
+            client.async_get_readonly_device_states,
+            lambda: client.async_get_home_config("home"),
+        ):
+            try:
+                await read()
+            except (RequestBackoffException, NonOkResponseException):
+                pass
+            else:
+                raise AssertionError("rate-limited read returned data")
+            assert client._rate_limited()
+            client._backoff_until = 0.0
+        assert gets == [
+            "syncapi/v1/getreadonlydevicestate",
+            "syncapi/v1/getconfigs",
+        ]
+    finally:
+        await _close(client)
+
+
+async def test_getconfigs_authentication_error_is_raised():
+    """An authentication error is raised even when older settings are cached."""
+
+    client = ScriptedClient(
+        {"syncapi/v1/getconfigs": [_api_error(RequestUnauthorizedException, 401)]}
+    )
+    client._settings_cache[("configs", "home")] = (-1e9, _GOOD_CONFIGS["body"])
+    try:
+        try:
+            await client.async_get_home_config("home")
+        except RequestUnauthorizedException:
+            pass
+        else:
+            raise AssertionError("authentication error was swallowed")
     finally:
         await _close(client)
 

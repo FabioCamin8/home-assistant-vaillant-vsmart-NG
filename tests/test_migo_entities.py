@@ -6,7 +6,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.components.climate.const import HVACMode
-from vaillant_netatmo_api_ng import Device, Home, NonOkResponseException
+import pytest
+from vaillant_netatmo_api_ng import (
+    Device,
+    Home,
+    NonOkResponseException,
+    RequestUnauthorizedException,
+)
 
 from custom_components.vaillant_vsmart_ng import (
     binary_sensor,
@@ -246,6 +252,46 @@ async def test_settings_failure_keeps_refresh_going(hass):
 
     assert home_configs == {}
     assert module_configs["gateway"]["simple_heating_algo_deadband"] == 5
+
+
+def _unauthorized():
+    from datetime import timedelta
+
+    from httpx import Request, Response
+
+    request = Request("POST", "https://app.netatmo.net/")
+    response = Response(401, request=request)
+    response.elapsed = timedelta(0)
+    return RequestUnauthorizedException("unauthorized", request, response)
+
+
+class UnauthorizedConfigsClient(SettingsClient):
+    """Client whose getconfigs read fails authentication."""
+
+    async def async_get_home_config(self, home_id):
+        """Fail with HTTP 401."""
+
+        raise _unauthorized()
+
+
+class UnauthorizedReadonlyClient(SettingsClient):
+    """Client whose getreadonlydevicestate read fails authentication."""
+
+    async def async_get_readonly_device_states(self):
+        """Fail with HTTP 401."""
+
+        raise _unauthorized()
+
+
+@pytest.mark.parametrize(
+    "client_cls", [UnauthorizedConfigsClient, UnauthorizedReadonlyClient]
+)
+async def test_settings_authentication_error_is_raised(hass, client_cls):
+    """HTTP 401 on an optional read reaches the coordinator's reauth handling."""
+
+    home = Home(id="home", name="Home", rooms=[])
+    with pytest.raises(RequestUnauthorizedException):
+        await _async_load_migo_settings(client_cls(), [home], {})
 
 
 class DhwSettingsClient(SettingsClient):

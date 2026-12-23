@@ -267,14 +267,16 @@ class MigoThermostatClient(ThermostatClient):
         if self._rate_limited():
             return []
         try:
-            body = await self._post(_READONLY_DEVICE_STATE_PATH, json={})
+            try:
+                body = await self._post(_READONLY_DEVICE_STATE_PATH, json={})
+            except RequestClientException as ex:
+                if not self._method_not_allowed(ex):
+                    raise
+                body = await self._get_sync(_READONLY_DEVICE_STATE_PATH)
         except RequestBackoffException:
+            # Covers a 429 on the POST and on the GET fallback.
             self._note_rate_limited()
             raise
-        except RequestClientException as ex:
-            if not self._method_not_allowed(ex):
-                raise
-            body = await self._get_sync(_READONLY_DEVICE_STATE_PATH)
         payload = body.get("body")
         modules: Any
         if isinstance(payload, dict):

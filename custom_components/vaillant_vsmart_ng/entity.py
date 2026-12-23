@@ -70,6 +70,9 @@ async def _async_load_migo_settings(
                 continue
             try:
                 config_body = await client.async_get_home_config(home.id)
+            except RequestUnauthorizedException:
+                # Let the coordinator start the reauthentication flow.
+                raise
             except (ApiException, NonOkResponseException, ValueError) as ex:
                 _LOGGER.debug("MiGo getconfigs unavailable (%s)", type(ex).__name__)
                 continue
@@ -87,6 +90,9 @@ async def _async_load_migo_settings(
     if migo_client:
         try:
             readonly_modules = await client.async_get_readonly_device_states()
+        except RequestUnauthorizedException:
+            # Let the coordinator start the reauthentication flow.
+            raise
         except (ApiException, NonOkResponseException, ValueError) as ex:
             _LOGGER.debug(
                 "MiGo getreadonlydevicestate unavailable (%s)", type(ex).__name__
