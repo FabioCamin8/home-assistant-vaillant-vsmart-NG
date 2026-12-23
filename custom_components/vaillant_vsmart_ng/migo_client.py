@@ -15,10 +15,13 @@ import time
 from typing import Any
 
 from vaillant_netatmo_api_ng import (
+    ApiException,
     Home,
     HomeStatus,
     NonOkResponseException,
+    RequestBackoffException,
     RequestClientException,
+    RequestUnauthorizedException,
     ThermostatClient,
 )
 from vaillant_netatmo_api_ng.errors import client_error_handler
@@ -43,6 +46,10 @@ _APP_IDENTIFIER_SDBG = "app_thermostat_sdbg"
 # Settings reads (detailed homesdata, getconfigs) change rarely; refresh them
 # at most this often instead of on every five-minute coordinator refresh.
 SETTINGS_MAX_AGE = 30 * 60
+# After HTTP 429 on an optional read, skip the optional reads for this long,
+# doubling on each further 429 up to the maximum.
+RATE_LIMIT_BACKOFF = 5 * 60
+RATE_LIMIT_BACKOFF_MAX = 60 * 60
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,6 +79,8 @@ class MigoThermostatClient(ThermostatClient):
             getattr(token_store, "_client_id", None)
         )
         self._settings_cache: dict[tuple[str, str], tuple[float, Any]] = {}
+        self._backoff_until = 0.0
+        self._backoff_delay = 0.0
 
     @property
     def app_identifier(self) -> str:
@@ -90,8 +99,28 @@ class MigoThermostatClient(ThermostatClient):
             return None
         return entry[1]
 
+    def _last_setting(self, kind: str, home_id: str) -> Any | None:
+        """Return the last successful read of this kind, however old."""
+
+        entry = self._settings_cache.get((kind, home_id))
+        return None if entry is None else entry[1]
+
     def _store_setting(self, kind: str, home_id: str, value: Any) -> None:
         self._settings_cache[(kind, home_id)] = (time.monotonic(), value)
+        self._backoff_delay = 0.0
+
+    def _rate_limited(self) -> bool:
+        return time.monotonic() < self._backoff_until
+
+    def _note_rate_limited(self) -> None:
+        self._backoff_delay = min(
+            max(self._backoff_delay * 2, RATE_LIMIT_BACKOFF), RATE_LIMIT_BACKOFF_MAX
+        )
+        self._backoff_until = time.monotonic() + self._backoff_delay
+        _LOGGER.debug(
+            "MiGo optional reads rate limited; pausing them for %d s",
+            self._backoff_delay,
+        )
 
     async def async_get_homes_data_with_raw(self) -> tuple[list[Home], list[dict[str, Any]]]:
         """Fetch homes and return both parsed Home objects and their raw dicts.
@@ -143,21 +172,37 @@ class MigoThermostatClient(ThermostatClient):
             if detailed_home is None:
                 detailed_home = await self._async_get_detailed_home(home_id)
                 if detailed_home is None:
-                    continue
-                self._store_setting("detailed", home_id, detailed_home)
+                    # Optional read failed: keep the base data and the last
+                    # good detailed record, if any; retry at the next refresh.
+                    detailed_home = self._last_setting("detailed", home_id)
+                    if detailed_home is None:
+                        continue
+                else:
+                    self._store_setting("detailed", home_id, detailed_home)
             _merge_detailed_home(raw_home, detailed_home)
         return homes, raw_dicts
 
     async def _async_get_detailed_home(self, home_id: str) -> dict[str, Any] | None:
-        """Fetch one home's detailed_config homesdata record, or None."""
+        """Fetch one home's detailed_config homesdata record, or None.
 
+        The read is optional: any failure except an authentication error
+        returns None so the base homesdata refresh still succeeds.
+        """
+
+        if self._rate_limited():
+            return None
         try:
             detailed_body = await self._post(
                 _HOMES_DATA_PATH,
                 json={"home_id": home_id, "detailed_config": True},
             )
-        except (RequestClientException, NonOkResponseException):
-            _LOGGER.debug("MiGo detailed homesdata unavailable")
+        except RequestUnauthorizedException:
+            raise
+        except RequestBackoffException:
+            self._note_rate_limited()
+            return None
+        except (ApiException, NonOkResponseException) as ex:
+            _LOGGER.debug("MiGo detailed homesdata unavailable (%s)", type(ex).__name__)
             return None
         if not isinstance(detailed_body, dict) or detailed_body.get("status") != "ok":
             _LOGGER.debug("MiGo detailed homesdata unavailable")
@@ -177,22 +222,37 @@ class MigoThermostatClient(ThermostatClient):
         The body holds the per-module settings (heating curve slope, heating
         algorithm, hysteresis, PID period, DHW setpoint, ...) plus room and
         home data.
+
+        Only a valid response is cached. When a read fails or is paused after
+        HTTP 429, the last good response is returned if there is one;
+        otherwise the error is raised.
         """
 
         cached = self._cached_setting("configs", home_id)
         if cached is not None:
             return cached
-        data = {"home_id": home_id}
+        last = self._last_setting("configs", home_id)
         try:
-            body = await self._post(_HOME_CONFIGS_PATH, json=data)
-        except RequestClientException as ex:
-            if not self._method_not_allowed(ex):
+            if self._rate_limited():
+                raise NonOkResponseException(
+                    "MiGo settings reads paused after HTTP 429", path=_HOME_CONFIGS_PATH
+                )
+            try:
+                body = await self._post(_HOME_CONFIGS_PATH, json={"home_id": home_id})
+            except RequestClientException as ex:
+                if not self._method_not_allowed(ex):
+                    raise
+                body = await self._get_sync(_HOME_CONFIGS_PATH, {"home_id": home_id})
+            payload = _valid_home_config(body)
+        except RequestUnauthorizedException:
+            raise
+        except (ApiException, NonOkResponseException) as ex:
+            if isinstance(ex, RequestBackoffException):
+                self._note_rate_limited()
+            if last is None:
                 raise
-            body = await self._get_sync(
-                _HOME_CONFIGS_PATH, {"home_id": home_id}
-            )
-        payload = body.get("body")
-        payload = payload if isinstance(payload, dict) else {}
+            _LOGGER.debug("MiGo getconfigs unavailable (%s); using last data", type(ex).__name__)
+            return last
         self._store_setting("configs", home_id, payload)
         return payload
 
@@ -204,8 +264,13 @@ class MigoThermostatClient(ThermostatClient):
         algorithm values.
         """
 
+        if self._rate_limited():
+            return []
         try:
             body = await self._post(_READONLY_DEVICE_STATE_PATH, json={})
+        except RequestBackoffException:
+            self._note_rate_limited()
+            raise
         except RequestClientException as ex:
             if not self._method_not_allowed(ex):
                 raise
@@ -316,3 +381,20 @@ def _merge_detailed_home(raw_home: dict[str, Any], detailed_home: dict[str, Any]
                     module.setdefault(module_key, module_value)
         elif key not in raw_home:
             raw_home[key] = value
+
+
+def _valid_home_config(body: Any) -> dict[str, Any]:
+    """Return the getconfigs body, or raise if the response reports an error."""
+
+    if (
+        not isinstance(body, dict)
+        or body.get("status", "ok") != "ok"
+        or body.get("error")
+        or body.get("errors")
+        or not isinstance(body.get("body"), dict)
+        or not isinstance(body["body"].get("home"), dict)
+    ):
+        raise NonOkResponseException(
+            "Invalid MiGo getconfigs response", path=_HOME_CONFIGS_PATH
+        )
+    return body["body"]

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.components.climate.const import HVACMode
-from vaillant_netatmo_api_ng import Device, Home
+from vaillant_netatmo_api_ng import Device, Home, NonOkResponseException
 
 from custom_components.vaillant_vsmart_ng import (
     binary_sensor,
@@ -225,6 +225,27 @@ async def test_settings_merge_configs_and_readonly_state(hass):
     assert module_configs["gateway"]["simple_heating_algo_deadband"] == 5
     assert home_configs["home"]["id"] == "home"
     assert room_settings["room"]["measure_offset_NAVaillant_temperature"] == -0.5
+
+
+class FailingSettingsClient(SettingsClient):
+    """Client whose getconfigs response is an application-level error."""
+
+    async def async_get_home_config(self, home_id):
+        """Fail the way the client does for an invalid getconfigs response."""
+
+        raise NonOkResponseException("Invalid MiGo getconfigs response")
+
+
+async def test_settings_failure_keeps_refresh_going(hass):
+    """An invalid getconfigs response skips only that source."""
+
+    home = Home(id="home", name="Home", rooms=[])
+    module_configs, home_configs = await _async_load_migo_settings(
+        FailingSettingsClient(), [home], {}
+    )
+
+    assert home_configs == {}
+    assert module_configs["gateway"]["simple_heating_algo_deadband"] == 5
 
 
 class DhwSettingsClient(SettingsClient):

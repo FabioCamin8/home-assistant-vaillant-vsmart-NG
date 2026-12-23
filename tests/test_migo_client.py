@@ -9,7 +9,13 @@ from datetime import timedelta
 from pathlib import Path
 
 from httpx import AsyncClient, Request, Response
-from vaillant_netatmo_api_ng import RequestClientException, TokenStore
+from vaillant_netatmo_api_ng import (
+    NetworkTimeoutException,
+    NonOkResponseException,
+    RequestBackoffException,
+    RequestClientException,
+    TokenStore,
+)
 
 
 def _load_modules():
@@ -272,6 +278,165 @@ async def test_settings_reads_are_cached_between_refreshes(monkeypatch):
         await client.async_get_homes_data_with_raw()
         await client.async_get_home_config("home")
         assert counts() == (3, 3)
+    finally:
+        await _close(client)
+
+
+_BASE_HOMES = {
+    "status": "ok",
+    "body": {
+        "homes": [
+            {
+                "id": "home",
+                "therm_mode": "schedule",
+                "modules": [{"id": "gateway", "type": "NAVaillant"}],
+            }
+        ]
+    },
+}
+_DETAILED_HOMES = {
+    "status": "ok",
+    "body": {
+        "homes": [{"id": "home", "modules": [{"id": "gateway", "heating_curve_slope": 5}]}]
+    },
+}
+_GOOD_CONFIGS = {"status": "ok", "body": {"home": {"id": "home", "modules": []}}}
+
+
+def _api_error(cls, status_code):
+    request = Request("POST", "https://app.netatmo.net/")
+    response = Response(status_code, request=request)
+    response.elapsed = timedelta(0)
+    return cls("error", request, response)
+
+
+class ScriptedClient(FakeClient):
+    """Fake client whose optional reads follow a per-path script."""
+
+    def __init__(self, script):
+        """Each script entry is a response dict or an exception to raise."""
+
+        super().__init__({"api/homesdata": _BASE_HOMES})
+        self.script = {key: list(value) for key, value in script.items()}
+
+    async def _post(self, path, data=None, json=None):
+        """Serve base homesdata; pop the next scripted result otherwise."""
+
+        self.calls.append((path, data, json))
+        key = "detailed" if isinstance(json, dict) and json.get("detailed_config") else path
+        if key not in self.script:
+            return self.responses.get(path, {"status": "ok", "body": {}})
+        result = self.script[key].pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def count(self, key):
+        """Return how many times a scripted read was requested."""
+
+        return sum(
+            1
+            for path, _, json in self.calls
+            if (key == "detailed" and isinstance(json, dict) and json.get("detailed_config"))
+            or path == key
+        )
+
+
+async def test_detailed_homesdata_timeout_keeps_base_data(monkeypatch):
+    """A timeout on the optional detailed read must not fail the refresh."""
+
+    now = [1000.0]
+    monkeypatch.setattr(migo_client.time, "monotonic", lambda: now[0])
+    timeout = _api_error(NetworkTimeoutException, 504)
+    client = ScriptedClient({"detailed": [timeout, _DETAILED_HOMES, timeout]})
+    try:
+        homes, raw_homes = await client.async_get_homes_data_with_raw()
+        assert [home.id for home in homes] == ["home"]
+        assert "heating_curve_slope" not in raw_homes[0]["modules"][0]
+
+        _, raw_homes = await client.async_get_homes_data_with_raw()
+        assert raw_homes[0]["modules"][0]["heating_curve_slope"] == 5
+
+        # Once stale, a failed re-read keeps the last good detailed record.
+        now[0] += migo_client.SETTINGS_MAX_AGE
+        _, raw_homes = await client.async_get_homes_data_with_raw()
+        assert raw_homes[0]["modules"][0]["heating_curve_slope"] == 5
+        assert client.count("detailed") == 3
+    finally:
+        await _close(client)
+
+
+async def test_getconfigs_application_error_is_not_cached():
+    """An HTTP 200 response carrying an error is raised, not cached as empty."""
+
+    error_body = {"status": "ok", "error": {"code": 2, "message": "Invalid access"}}
+    client = ScriptedClient(
+        {
+            "syncapi/v1/getconfigs": [
+                error_body,
+                {"status": "ok", "body": {}},
+                _GOOD_CONFIGS,
+                error_body,
+            ]
+        }
+    )
+    try:
+        for _ in range(2):
+            try:
+                await client.async_get_home_config("home")
+            except NonOkResponseException:
+                pass
+            else:
+                raise AssertionError("invalid getconfigs response was accepted")
+        assert await client.async_get_home_config("home") == _GOOD_CONFIGS["body"]
+        assert client.count("syncapi/v1/getconfigs") == 3
+
+        # A later failure returns the last good data and is retried next time.
+        client.invalidate_settings()
+        client._settings_cache[("configs", "home")] = (0.0, _GOOD_CONFIGS["body"])
+        assert await client.async_get_home_config("home") == _GOOD_CONFIGS["body"]
+        assert client.count("syncapi/v1/getconfigs") == 4
+    finally:
+        await _close(client)
+
+
+async def test_rate_limit_pauses_optional_reads_with_backoff(monkeypatch):
+    """HTTP 429 pauses the optional reads, doubling the pause on each 429."""
+
+    now = [1000.0]
+    monkeypatch.setattr(migo_client.time, "monotonic", lambda: now[0])
+    limited = _api_error(RequestBackoffException, 429)
+    client = ScriptedClient(
+        {
+            "detailed": [limited, _api_error(RequestBackoffException, 429), _DETAILED_HOMES],
+            "syncapi/v1/getconfigs": [_GOOD_CONFIGS],
+            "syncapi/v1/getreadonlydevicestate": [],
+        }
+    )
+    try:
+        homes, _ = await client.async_get_homes_data_with_raw()
+        assert [home.id for home in homes] == ["home"]
+        try:
+            await client.async_get_home_config("home")
+        except NonOkResponseException:
+            pass
+        else:
+            raise AssertionError("getconfigs ran during the backoff")
+        assert await client.async_get_readonly_device_states() == []
+        assert client.count("syncapi/v1/getconfigs") == 0
+        assert client.count("syncapi/v1/getreadonlydevicestate") == 0
+
+        now[0] += migo_client.RATE_LIMIT_BACKOFF
+        await client.async_get_homes_data_with_raw()
+        assert client.count("detailed") == 2
+        now[0] += migo_client.RATE_LIMIT_BACKOFF
+        await client.async_get_homes_data_with_raw()
+        assert client.count("detailed") == 2  # second pause is twice as long
+
+        now[0] += migo_client.RATE_LIMIT_BACKOFF
+        _, raw_homes = await client.async_get_homes_data_with_raw()
+        assert raw_homes[0]["modules"][0]["heating_curve_slope"] == 5
+        assert await client.async_get_home_config("home") == _GOOD_CONFIGS["body"]
     finally:
         await _close(client)
 

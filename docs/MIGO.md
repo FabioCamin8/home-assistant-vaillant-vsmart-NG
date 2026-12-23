@@ -51,8 +51,11 @@ Every coordinator refresh (about five minutes) performs:
 
 Steps 2 and 5 are settings reads. Their results are kept for 30 minutes and
 reused by the refreshes in between, so most refreshes of a MiGo home add only
-step 6 to the vSMART requests. A failed read is not kept and is retried at the
-next refresh. Steps 1 and 4 already carry the other MiGo fields and need no
+step 6 to the vSMART requests. Only valid responses are kept: an HTTP 200
+response that reports an error, or lacks the expected body, counts as a failed
+read. A failed read is retried at the next refresh, and the last good result,
+if any, is used meanwhile. After HTTP 429 the three optional reads pause for 5
+minutes, doubling on each further 429 up to 60 minutes. Steps 1 and 4 already carry the other MiGo fields and need no
 extra request.
 
 Module records are merged in this order, later sources winning:
@@ -63,8 +66,9 @@ never removes fields provided by the detailed `homesdata` read.
 The two `syncapi/v1` settings reads use POST with a JSON body. If the server
 answers HTTP 405, the same read is retried once as an authenticated GET.
 
-Steps 2, 5 and 6 are optional. A failure is logged at debug level and does not
-affect thermostat control, room temperatures, boiler status or energy sensors.
+Steps 2, 5 and 6 are optional. A failure, including a timeout, is logged at
+debug level and does not affect thermostat control, room temperatures, boiler
+status or energy sensors. An authentication error is still raised.
 
 ## Entities
 
