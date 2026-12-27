@@ -21,8 +21,7 @@ TESTS = (
     "test_room_setpoint.py",
     "test_migo_features.py",
     "test_migo_schedule.py",
-    "test_migo_client.py",
-    "test_migo_entities.py",
+    "test_reported_entities.py",
 )
 
 

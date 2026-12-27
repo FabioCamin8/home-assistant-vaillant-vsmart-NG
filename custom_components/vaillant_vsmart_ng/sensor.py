@@ -1,36 +1,173 @@
 """The Vaillant vSMART climate platform."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 
 from homeassistant.components.sensor import (
     SensorEntity,
+    SensorEntityDescription,
     SensorDeviceClass,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfTime, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPressure, UnitOfTime, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from vaillant_netatmo_api_ng import api_number
 
 from .const import DOMAIN, SUPPORTED_ENERGY_MEASUREMENT_TYPES, SUPPORTED_DURATION_MEASUREMENT_TYPES
 from .entity import (
     VaillantCoordinator,
+    VaillantData,
     VaillantDeviceEntity,
     VaillantMeasurementEntity,
     VaillantModuleEntity,
-    VaillantModuleSettingsEntity,
-    VaillantSettingsEntity,
 )
-from .migo_features import (
-    BOILER_MODE_DHW_ONLY,
-    BOILER_MODE_FROST_GUARD,
-    BOILER_MODE_NORMAL,
-    HEATING_POWER_REQUEST,
+from .migo_features import BOILER_MODES
+from .reported_entity import (
+    ReportedField,
+    ReportedFieldEntity,
+    async_add_reported_entities,
+    boiler_mode,
+    gateway_home_status,
+    has_module_record,
+    has_room_record,
+    is_migo,
+    module_field,
+    room_number,
+    thermostats,
 )
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
+
+
+def _room_temperature(data: VaillantData, module_id: str) -> float | None:
+    """Return the temperature the climate entity shows: homestatus, else legacy."""
+
+    value = data.room_temperatures.get(module_id)
+    if value is None and (module := data.modules.get(module_id)) is not None:
+        value = api_number(getattr(module.measured, "temperature", None))
+    return value
+
+
+def _text(value: object) -> str | None:
+    """Return a non-empty string or an integer as text, otherwise None."""
+
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    return str(value) or None
+
+
+def _firmware(data: VaillantData, subject_id: str) -> str | None:
+    """Return the firmware revision from homestatus, else from the legacy data."""
+
+    value = _text(data.module_records.get(subject_id, {}).get("firmware_revision"))
+    if value is None:
+        legacy = data.devices.get(subject_id) or data.modules.get(subject_id)
+        # The library reports a missing firmware as 0.
+        value = _text(getattr(legacy, "firmware", None) or None)
+    return value
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReportedSensorDescription(ReportedField, SensorEntityDescription):
+    """A sensor created once its value has been reported."""
+
+
+# The keys are unique ID suffixes: do not change them.
+GATEWAY_SENSORS = (
+    ReportedSensorDescription(
+        key="water_pressure",
+        translation_key="water_pressure",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.PRESSURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPressure.BAR,
+        value_fn=module_field("water_pressure", api_number),
+        available_fn=has_module_record,
+    ),
+    # The unit of wifi_strength and rf_strength has not been verified.
+    ReportedSensorDescription(
+        key="wifi_strength",
+        translation_key="wifi_strength",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=module_field("wifi_strength", api_number),
+        available_fn=has_module_record,
+    ),
+    ReportedSensorDescription(
+        key="firmware",
+        translation_key="gateway_firmware",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_firmware,
+    ),
+)
+THERMOSTAT_SENSORS = (
+    ReportedSensorDescription(
+        key="room_temperature",
+        translation_key="room_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        value_fn=_room_temperature,
+    ),
+    ReportedSensorDescription(
+        key="room_humidity",
+        translation_key="room_humidity",
+        device_class=SensorDeviceClass.HUMIDITY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=room_number("humidity"),
+        available_fn=has_room_record,
+    ),
+    ReportedSensorDescription(
+        key="heating_power_request",
+        translation_key="heating_power_request",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=room_number("heating_power_request"),
+        available_fn=has_room_record,
+    ),
+    ReportedSensorDescription(
+        key="battery_state",
+        translation_key="battery_state",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=module_field("battery_state", _text),
+        available_fn=has_module_record,
+    ),
+    ReportedSensorDescription(
+        key="rf_strength",
+        translation_key="rf_strength",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=module_field("rf_strength", api_number),
+        available_fn=has_module_record,
+    ),
+    ReportedSensorDescription(
+        key="firmware",
+        translation_key="thermostat_firmware",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_fn=_firmware,
+    ),
+)
+MIGO_GATEWAY_SENSORS = (
+    ReportedSensorDescription(
+        key="boiler_mode",
+        translation_key="boiler_mode",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(BOILER_MODES),
+        value_fn=boiler_mode,
+        available_fn=lambda data, device_id: gateway_home_status(data, device_id)
+        is not None,
+    ),
+)
 
 
 async def async_setup_entry(
@@ -59,61 +196,48 @@ async def async_setup_entry(
         for device in coordinator.data.devices.values()
         for module in device.modules
         for measurement_type in SUPPORTED_DURATION_MEASUREMENT_TYPES
-    ] + [
-        VaillantRoomHumiditySensor(coordinator, device.id, module.id)
-        for device in coordinator.data.devices.values()
-        for module in device.modules
-        if getattr(module, "type", None) == "NAThermVaillant"
-        and module.id in coordinator.data.room_humidities
-    ] + [
-        VaillantBatteryStateSensor(coordinator, device.id, module.id)
-        for device in coordinator.data.devices.values()
-        for module in device.modules
-        if getattr(module, "type", None) == "NAThermVaillant"
-        and "battery_state" in coordinator.data.module_configs.get(module.id, {})
     ]
 
-    if coordinator.data.module_configs or coordinator.data.home_configs:
-        new_devices.extend(
-            sensor_class(coordinator, device.id, module.id)
-            for sensor_class in (
-                VaillantHeatingPowerRequestSensor,
-                VaillantRoomTemperatureSensor,
-            )
-            for device in coordinator.data.devices.values()
-            for module in device.modules
-            if getattr(module, "type", None) == "NAThermVaillant"
-        )
-        new_devices.extend(
-            VaillantBoilerModeSensor(coordinator, device.id)
-            for device in coordinator.data.devices.values()
-        )
-        new_devices.extend(
-            VaillantWaterPressureSensor(coordinator, device.id)
-            for device in coordinator.data.devices.values()
-        )
-        new_devices.extend(
-            VaillantWifiSignalSensor(coordinator, device.id)
-            for device in coordinator.data.devices.values()
-        )
-        new_devices.extend(
-            VaillantGatewayFirmwareSensor(coordinator, device.id)
-            for device in coordinator.data.devices.values()
-        )
-        new_devices.extend(
-            VaillantRfSignalSensor(coordinator, device.id, module.id)
-            for device in coordinator.data.devices.values()
-            for module in device.modules
-            if getattr(module, "type", None) == "NAThermVaillant"
-        )
-        new_devices.extend(
-            VaillantThermostatFirmwareSensor(coordinator, device.id, module.id)
-            for device in coordinator.data.devices.values()
-            for module in device.modules
-            if getattr(module, "type", None) == "NAThermVaillant"
-        )
-
     async_add_devices(new_devices)
+
+    gateway_sensors = GATEWAY_SENSORS
+    if is_migo(coordinator):
+        gateway_sensors += MIGO_GATEWAY_SENSORS
+    async_add_reported_entities(
+        entry,
+        coordinator,
+        async_add_devices,
+        [
+            VaillantGatewayReportedSensor(coordinator, description, device_id)
+            for device_id in coordinator.data.devices
+            for description in gateway_sensors
+        ]
+        + [
+            VaillantThermostatReportedSensor(
+                coordinator, description, device_id, module_id
+            )
+            for device_id, module_id in thermostats(coordinator.data)
+            for description in THERMOSTAT_SENSORS
+        ],
+    )
+
+
+class _ReportedSensor(ReportedFieldEntity, SensorEntity):
+    """State of a sensor described by a ReportedSensorDescription."""
+
+    @property
+    def native_value(self) -> float | str | None:
+        """Return the reported value."""
+
+        return self.reported_value
+
+
+class VaillantGatewayReportedSensor(_ReportedSensor, VaillantDeviceEntity):
+    """Reported sensor of a gateway."""
+
+
+class VaillantThermostatReportedSensor(_ReportedSensor, VaillantModuleEntity):
+    """Reported sensor of a thermostat."""
 
 
 class VaillantTemperatureSensor(VaillantDeviceEntity, SensorEntity):
@@ -147,10 +271,7 @@ class VaillantTemperatureSensor(VaillantDeviceEntity, SensorEntity):
     def native_value(self) -> float:
         """Return current value of temperature level."""
 
-        value = self._device.outdoor_temperature.te
-        if value is None:
-            value = self._module_config.get("outdoor_temperature")
-        return value
+        return self._device.outdoor_temperature.te
 
     @property
     def native_unit_of_measurement(self) -> str:
@@ -184,9 +305,6 @@ class VaillantBatterySensor(VaillantModuleEntity, SensorEntity):
     def native_value(self) -> int:
         """Return current value of battery level."""
 
-        value = self._module_config.get("battery_percent")
-        if value is not None:
-            return value
         return self._module.battery_percent
 
     @property
@@ -194,379 +312,6 @@ class VaillantBatterySensor(VaillantModuleEntity, SensorEntity):
         """Return unit of measurement for the battery level."""
 
         return PERCENTAGE
-
-
-class VaillantBatteryStateSensor(VaillantModuleSettingsEntity, SensorEntity):
-    """Raw battery state reported by the MiGo app (high/medium/low)."""
-
-    _settings_unique_id_suffix = "battery_state"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return "battery_state"
-
-    @property
-    def entity_category(self) -> EntityCategory:
-        """Return the entity category."""
-
-        return EntityCategory.DIAGNOSTIC
-
-    @property
-    def native_value(self) -> str | None:
-        """Return the battery state string."""
-
-        value = self._module_config.get("battery_state")
-        return str(value) if value is not None else None
-
-
-class VaillantHeatingPowerRequestSensor(VaillantModuleSettingsEntity, SensorEntity):
-    """Current heating power request reported by the MiGo app (0-100%)."""
-
-    _settings_unique_id_suffix = "heating_power_request"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return HEATING_POWER_REQUEST
-
-    @property
-    def entity_category(self) -> EntityCategory:
-        """Return the entity category."""
-
-        return EntityCategory.DIAGNOSTIC
-
-    @property
-    def state_class(self) -> SensorStateClass:
-        """Return the state class."""
-
-        return SensorStateClass.MEASUREMENT
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the current heating power request."""
-
-        return self.coordinator.data.heating_power_requests.get(self._module_id)
-
-    @property
-    def native_unit_of_measurement(self) -> str:
-        """Return the unit of measurement."""
-
-        return PERCENTAGE
-
-
-class VaillantRoomTemperatureSensor(VaillantModuleSettingsEntity, SensorEntity):
-    """Room temperature as a standalone native HA sensor."""
-
-    _settings_unique_id_suffix = "room_temperature"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return "room_temperature"
-
-    @property
-    def device_class(self) -> SensorDeviceClass:
-        """Return the device class."""
-
-        return SensorDeviceClass.TEMPERATURE
-
-    @property
-    def state_class(self) -> SensorStateClass:
-        """Return the state class."""
-
-        return SensorStateClass.MEASUREMENT
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the current room temperature."""
-
-        return self.coordinator.data.room_temperatures.get(
-            self._module_id, self._module.measured.temperature
-        )
-
-    @property
-    def native_unit_of_measurement(self) -> str:
-        """Return the unit of measurement."""
-
-        return UnitOfTemperature.CELSIUS
-
-
-class VaillantRoomHumiditySensor(VaillantModuleSettingsEntity, SensorEntity):
-    """Room humidity when the hardware/API reports it."""
-
-    _settings_unique_id_suffix = "room_humidity"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return "room_humidity"
-
-    @property
-    def device_class(self) -> SensorDeviceClass:
-        """Return the device class."""
-
-        return SensorDeviceClass.HUMIDITY
-
-    @property
-    def state_class(self) -> SensorStateClass:
-        """Return the state class."""
-
-        return SensorStateClass.MEASUREMENT
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the current room humidity."""
-
-        return self.coordinator.data.room_humidities.get(self._module_id)
-
-    @property
-    def native_unit_of_measurement(self) -> str:
-        """Return the unit of measurement."""
-
-        return PERCENTAGE
-
-
-class VaillantBoilerModeSensor(VaillantSettingsEntity, SensorEntity):
-    """MiGo boiler quick-action mode (Normal / DHW only / Frost guard)."""
-
-    _settings_unique_id_suffix = "boiler_mode"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return "boiler_mode"
-
-    @property
-    def device_class(self) -> SensorDeviceClass:
-        """Return the device class."""
-
-        return SensorDeviceClass.ENUM
-
-    @property
-    def options(self) -> list[str]:
-        """Return the possible boiler modes."""
-
-        return [
-            BOILER_MODE_NORMAL,
-            BOILER_MODE_DHW_ONLY,
-            BOILER_MODE_FROST_GUARD,
-        ]
-
-    @property
-    def native_value(self) -> str | None:
-        """Return the derived boiler mode."""
-
-        home = self._optional_home
-        if home is None:
-            return None
-        return self.coordinator.data.boiler_modes.get(home.id)
-
-
-class VaillantWaterPressureSensor(VaillantSettingsEntity, SensorEntity):
-    """Hydraulic water pressure reported by the gateway."""
-
-    _settings_unique_id_suffix = "water_pressure"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return "water_pressure"
-
-    @property
-    def entity_category(self) -> EntityCategory:
-        """Return the entity category."""
-
-        return EntityCategory.DIAGNOSTIC
-
-    @property
-    def device_class(self) -> SensorDeviceClass:
-        """Return the device class."""
-
-        return SensorDeviceClass.PRESSURE
-
-    @property
-    def state_class(self) -> SensorStateClass:
-        """Return the state class."""
-
-        return SensorStateClass.MEASUREMENT
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the water pressure in bar."""
-
-        value = self._module_config.get("water_pressure")
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return float(value)
-        return None
-
-    @property
-    def native_unit_of_measurement(self) -> str:
-        """Return the unit of measurement."""
-
-        return "bar"
-
-
-class VaillantWifiSignalSensor(VaillantSettingsEntity, SensorEntity):
-    """Gateway WiFi signal strength."""
-
-    _settings_unique_id_suffix = "wifi_strength"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return "wifi_strength"
-
-    @property
-    def entity_category(self) -> EntityCategory:
-        """Return the entity category."""
-
-        return EntityCategory.DIAGNOSTIC
-
-    @property
-    def entity_registry_enabled_default(self) -> bool:
-        """Keep verbose diagnostics disabled until requested."""
-
-        return False
-
-    @property
-    def state_class(self) -> SensorStateClass:
-        """Return the state class."""
-
-        return SensorStateClass.MEASUREMENT
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the WiFi signal strength."""
-
-        value = self._module_config.get("wifi_strength")
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return float(value)
-        return None
-
-    @property
-    def native_unit_of_measurement(self) -> str:
-        """Return the unit of measurement."""
-
-        return PERCENTAGE
-
-
-class VaillantRfSignalSensor(VaillantModuleSettingsEntity, SensorEntity):
-    """Thermostat RF signal strength."""
-
-    _settings_unique_id_suffix = "rf_strength"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return "rf_strength"
-
-    @property
-    def entity_category(self) -> EntityCategory:
-        """Return the entity category."""
-
-        return EntityCategory.DIAGNOSTIC
-
-    @property
-    def entity_registry_enabled_default(self) -> bool:
-        """Keep verbose diagnostics disabled until requested."""
-
-        return False
-
-    @property
-    def state_class(self) -> SensorStateClass:
-        """Return the state class."""
-
-        return SensorStateClass.MEASUREMENT
-
-    @property
-    def native_value(self) -> float | None:
-        """Return the RF signal strength."""
-
-        value = self._module_config.get("rf_strength")
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return float(value)
-        return None
-
-    @property
-    def native_unit_of_measurement(self) -> str:
-        """Return the unit of measurement."""
-
-        return PERCENTAGE
-
-
-class VaillantGatewayFirmwareSensor(VaillantSettingsEntity, SensorEntity):
-    """Gateway firmware revision."""
-
-    _settings_unique_id_suffix = "firmware"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return "gateway_firmware"
-
-    @property
-    def entity_category(self) -> EntityCategory:
-        """Return the entity category."""
-
-        return EntityCategory.DIAGNOSTIC
-
-    @property
-    def entity_registry_enabled_default(self) -> bool:
-        """Keep verbose diagnostics disabled until requested."""
-
-        return False
-
-    @property
-    def native_value(self) -> str | None:
-        """Return the firmware revision."""
-
-        value = self._module_config.get("firmware_revision")
-        if value is None:
-            value = self._device.firmware
-        return str(value) if value is not None else None
-
-
-class VaillantThermostatFirmwareSensor(VaillantModuleSettingsEntity, SensorEntity):
-    """Thermostat firmware revision."""
-
-    _settings_unique_id_suffix = "firmware"
-
-    @property
-    def translation_key(self) -> str:
-        """Return the translation key."""
-
-        return "thermostat_firmware"
-
-    @property
-    def entity_category(self) -> EntityCategory:
-        """Return the entity category."""
-
-        return EntityCategory.DIAGNOSTIC
-
-    @property
-    def entity_registry_enabled_default(self) -> bool:
-        """Keep verbose diagnostics disabled until requested."""
-
-        return False
-
-    @property
-    def native_value(self) -> str | None:
-        """Return the firmware revision."""
-
-        value = self._module_config.get("firmware_revision")
-        if value is None:
-            value = self._module.firmware
-        return str(value) if value is not None else None
 
 
 class VaillantEnergySensor(VaillantMeasurementEntity, SensorEntity):

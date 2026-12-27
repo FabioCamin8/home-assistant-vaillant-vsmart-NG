@@ -11,7 +11,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType
-from vaillant_netatmo_api_ng import ThermostatClient, Token, TokenStore
+from vaillant_netatmo_api_ng import (
+    ThermostatClient,
+    Token,
+    TokenStore,
+    profile_for_client_id,
+)
 
 from .const import (
     DOMAIN,
@@ -19,7 +24,6 @@ from .const import (
 )
 from .devices import async_register_gateways
 from .entity import VaillantCoordinator
-from .migo_client import MigoThermostatClient, is_migo_client_id
 
 from .websockets import async_register_websockets
 
@@ -50,13 +54,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     client_secret = entry.data.get(CONF_CLIENT_SECRET)
     token = Token.deserialize(entry.data.get(CONF_TOKEN))
 
-    # vSMART accounts keep the upstream client and its write paths unchanged.
-    client_class = (
-        MigoThermostatClient if is_migo_client_id(client_id) else ThermostatClient
-    )
-    client = client_class(
+    client = ThermostatClient(
         get_async_client(hass),
         TokenStore(client_id, client_secret, token, handle_token_update),
+        profile=profile_for_client_id(client_id),
     )
 
     coordinator = VaillantCoordinator(hass, client)

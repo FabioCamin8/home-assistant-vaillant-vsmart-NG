@@ -49,20 +49,19 @@ Use `water_heater.set_operation_mode` on the **water heater** entity to change t
 
 The climate entity's `auto` and `heat` settings control the room schedule and manual setpoint separately. Changing the boiler mode can interrupt space heating. Check the result in the official app and allow time for the next poll. If the boiler reports no usable thermostat ID or multiple distinct thermostat IDs, the integration raises an error before sending a command.
 
-### MiGo accounts
+### Sensors for reported fields
 
-When the configured client ID is the MiGo one (user prefix `sdbg`), the
-integration also reads the MiGo settings and status data and adds these
-read-only entities:
+These read-only entities are created only when the account's API responses contain their
+field, for vSMART and MiGo alike. They need no additional cloud requests.
 
-| Platform | Added entities |
+| Platform | Entities |
 | --- | --- |
-| Sensor | Heating power request (0–100 %), room temperature/humidity, boiler mode, water pressure, WiFi/RF signal, firmware, battery state |
-| Binary sensor | Boiler, eBus, maintenance, water-pressure and internal errors, boiler status, reachability, Away, scheduled hot water |
+| Sensor | Water pressure, room temperature/humidity, heating power request, battery state, WiFi/RF signal, firmware |
+| Binary sensor | Boiler, eBus, maintenance, water-pressure and internal errors, boiler status, reachability |
+| MiGo only | Boiler mode, Away, scheduled hot water |
 
-They are added only when the MiGo endpoints return data. vSMART accounts keep
-the behaviour described above. See [docs/MIGO.md](docs/MIGO.md) for the API
-calls and how the data is merged.
+See [docs/MIGO.md](docs/MIGO.md) for the source of each value and when an entity is
+unavailable.
 
 ### Manual setpoint end time
 
@@ -130,7 +129,7 @@ A compatible account and internet connection are required. MiGo compatibility, m
 - [Security and dependency management](SECURITY.md)
 - [Manual compatibility distribution](https://github.com/LEOSCHUMY/home-assistant-vaillant-vsmart-NG-manual)
 - [Compatibility and verification report](docs/COEXISTENCE_TEST.md)
-- [MiGo support](docs/MIGO.md)
+- [Reported fields and MiGo support](docs/MIGO.md)
 
 ## Contributing and maintenance
 
