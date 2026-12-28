@@ -17,6 +17,16 @@ def test_boiler_mode_from_home_and_room_modes():
     assert derive_boiler_mode("away", ["away"]) == "normal"
 
 
+def test_boiler_mode_needs_a_room_mode_unless_the_home_is_in_frost_guard():
+    """Without any room mode, hot water only cannot be ruled out."""
+
+    for room_modes in ([], [None], [None, None], [""]):
+        assert derive_boiler_mode("schedule", room_modes) is None
+        assert derive_boiler_mode("away", room_modes) is None
+        assert derive_boiler_mode("hg", room_modes) == "frost_guard"
+        assert derive_boiler_mode(None, room_modes) is None
+
+
 def test_missing_home_mode_is_not_a_mode():
     """Without a valid home mode nothing is derived."""
 

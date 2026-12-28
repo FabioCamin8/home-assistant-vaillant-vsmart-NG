@@ -35,16 +35,20 @@ def read_away_mode(home_record: Mapping[str, Any]) -> bool | None:
 def derive_boiler_mode(
     therm_mode: str | None, room_setpoint_modes: Iterable[str | None]
 ) -> str | None:
-    """Return MiGo's quick-action mode, or None if the home mode is not reported.
+    """Return MiGo's quick-action mode, or None if it cannot be determined.
 
-    Frost guard is the home-level mode "hg". Hot water only is a room in mode "hg"
-    while the home is not. Anything else is normal. Away is a separate flag.
+    Frost guard is the home-level mode "hg", whatever the rooms report. Hot water only
+    is a room in mode "hg" while the home is not, so without any room mode it cannot be
+    ruled out. Anything else is normal. Away is a separate flag.
     """
 
     if therm_mode is None:
         return None
     if therm_mode == MODE_FROST_GUARD:
         return BOILER_MODE_FROST_GUARD
-    if MODE_FROST_GUARD in room_setpoint_modes:
+    reported_modes = {mode for mode in room_setpoint_modes if mode}
+    if not reported_modes:
+        return None
+    if MODE_FROST_GUARD in reported_modes:
         return BOILER_MODE_DHW_ONLY
     return BOILER_MODE_NORMAL

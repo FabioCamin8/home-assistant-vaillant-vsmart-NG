@@ -467,6 +467,61 @@ async def test_migo_scheduled_hot_water_waits_for_the_home_mode_and_recovers(has
     await setup.close()
 
 
+@pytest.mark.parametrize("room_mode", [None, "", 1])
+@pytest.mark.parametrize(
+    ("home_mode", "expected"),
+    [("schedule", None), ("away", None), ("hg", "frost_guard"), (None, None)],
+)
+async def test_migo_boiler_mode_without_a_room_mode(hass, home_mode, room_mode, expected):
+    """Only the home-level frost guard is certain when no room reports a valid mode."""
+
+    cloud = Cloud()
+    cloud.home["therm_mode"] = home_mode
+    if room_mode is None:
+        del cloud.room["therm_setpoint_mode"]
+    else:
+        cloud.room["therm_setpoint_mode"] = room_mode
+    setup = await start(hass, cloud, MIGO_PROFILE)
+
+    unique_id = f"{GATEWAY}_boiler_mode"
+    if expected is None:
+        assert unique_id not in setup.ids()
+    else:
+        assert setup.get(unique_id).native_value == expected
+    await setup.close()
+
+
+async def test_migo_boiler_mode_waits_for_a_room_mode_and_recovers(hass):
+    """Not created while undetermined; later unknown, and back when a mode returns."""
+
+    cloud = Cloud()
+    del cloud.room["therm_setpoint_mode"]
+    setup = await start(hass, cloud, MIGO_PROFILE)
+    unique_id = f"{GATEWAY}_boiler_mode"
+    assert unique_id not in setup.ids()
+
+    cloud.room["therm_setpoint_mode"] = "home"
+    await setup.coordinator.async_refresh()
+    mode = setup.get(unique_id)
+    assert mode.available and mode.native_value == "normal"
+    count = len(setup.entities)
+
+    del cloud.room["therm_setpoint_mode"]
+    await setup.coordinator.async_refresh()
+    assert mode.available and mode.native_value is None
+
+    cloud.home["therm_mode"] = "hg"
+    await setup.coordinator.async_refresh()
+    assert mode.available and mode.native_value == "frost_guard"
+
+    cloud.home["therm_mode"] = "schedule"
+    cloud.room["therm_setpoint_mode"] = "hg"
+    await setup.coordinator.async_refresh()
+    assert mode.available and mode.native_value == "dhw_only"
+    assert len(setup.entities) == count
+    await setup.close()
+
+
 async def test_migo_home_without_mode_or_event_schedule(hass):
     """The MiGo-only entities need their fields too."""
 
