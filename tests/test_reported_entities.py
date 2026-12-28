@@ -27,13 +27,20 @@ from custom_components.vaillant_vsmart_ng.entity import VaillantCoordinator
 
 GATEWAY = "gateway"
 THERMOSTAT = "thermostat"
-ALL_WEEK_DHW = {
-    "id": "event",
-    "type": "event",
-    "selected": True,
-    "timetable": [{"m_offset": 0, "zone_id": 0}],
-    "zones": [{"id": 0, "modules": [{"id": GATEWAY, "dhw_enabled": True}]}],
-}
+
+
+def all_week_dhw(enabled):
+    """Return an event schedule with one hot water slot for the whole week."""
+
+    return {
+        "id": "event",
+        "type": "event",
+        "selected": True,
+        "timetable": [{"m_offset": 0, "zone_id": 0}],
+        "zones": [{"id": 0, "modules": [{"id": GATEWAY, "dhw_enabled": enabled}]}],
+    }
+
+
 # Always reported by the legacy data, whatever homestatus says.
 LEGACY = {
     f"{GATEWAY}_firmware",
@@ -52,7 +59,7 @@ class Cloud:
 
         self.requests = []
         self.status_code = 200
-        self.home = {"therm_mode": "schedule", "schedules": [ALL_WEEK_DHW]}
+        self.home = {"therm_mode": "schedule", "schedules": [all_week_dhw(True)]}
         self.gateway = {
             "water_pressure": 1.4,
             "wifi_strength": 60,
@@ -396,6 +403,67 @@ async def test_migo_home_state(hass, home_mode, room_mode, boiler_mode, away, ho
     assert mode.native_value in mode.options
     assert setup.get(f"{GATEWAY}_away_mode").is_on is away
     assert setup.get(f"{GATEWAY}_dhw_schedule").is_on is hot_water
+    await setup.close()
+
+
+@pytest.mark.parametrize(
+    ("scheduled", "home_mode", "expected"),
+    [
+        (True, "schedule", True),
+        (True, "away", False),
+        (True, None, None),
+        (False, "schedule", False),
+        (False, "away", False),
+        (False, None, False),
+    ],
+)
+async def test_migo_scheduled_hot_water(hass, scheduled, home_mode, expected):
+    """Without the home mode, an active slot is undetermined and an inactive one is off."""
+
+    cloud = Cloud()
+    cloud.home["schedules"] = [all_week_dhw(scheduled)]
+    if home_mode is None:
+        del cloud.home["therm_mode"]
+    else:
+        cloud.home["therm_mode"] = home_mode
+    setup = await start(hass, cloud, MIGO_PROFILE)
+
+    unique_id = f"{GATEWAY}_dhw_schedule"
+    if expected is None:
+        assert unique_id not in setup.ids()
+    else:
+        assert setup.get(unique_id).is_on is expected
+    await setup.close()
+
+
+async def test_migo_scheduled_hot_water_waits_for_the_home_mode_and_recovers(hass):
+    """Not created while undetermined; later unknown, and back when the mode returns."""
+
+    cloud = Cloud()
+    del cloud.home["therm_mode"]
+    setup = await start(hass, cloud, MIGO_PROFILE)
+    unique_id = f"{GATEWAY}_dhw_schedule"
+    assert unique_id not in setup.ids()
+
+    cloud.home["therm_mode"] = "schedule"
+    await setup.coordinator.async_refresh()
+    hot_water = setup.get(unique_id)
+    assert hot_water.available and hot_water.is_on is True
+    count = len(setup.entities)
+
+    del cloud.home["therm_mode"]
+    await setup.coordinator.async_refresh()
+    assert hot_water.available and hot_water.is_on is None
+    assert hot_water.state is None  # Home Assistant shows it as unknown.
+
+    cloud.home["therm_mode"] = "away"
+    await setup.coordinator.async_refresh()
+    assert hot_water.available and hot_water.is_on is False
+
+    cloud.home["therm_mode"] = "schedule"
+    await setup.coordinator.async_refresh()
+    assert hot_water.available and hot_water.is_on is True
+    assert len(setup.entities) == count
     await setup.close()
 
 

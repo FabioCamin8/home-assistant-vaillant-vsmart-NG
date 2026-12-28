@@ -179,7 +179,11 @@ def away_mode(data: VaillantData, device_id: str) -> bool | None:
 
 
 def dhw_schedule(data: VaillantData, device_id: str) -> bool | None:
-    """MiGo: whether the hot water schedule is on now; always off during Away."""
+    """MiGo: whether the hot water schedule is on now; always off during Away.
+
+    None if the schedule is on but the home mode is not reported, because Away might
+    be suppressing it.
+    """
 
     home = _gateway_home(data, device_id)
     schedule = None if home is None else get_event_schedule(home.record)
@@ -188,4 +192,7 @@ def dhw_schedule(data: VaillantData, device_id: str) -> bool | None:
     enabled = zone_dhw_enabled(
         schedule, device_id, current_week_minutes(dt_util.now())
     )
-    return enabled and not read_away_mode(home.record) if enabled is not None else None
+    if not enabled:
+        return enabled
+    away = read_away_mode(home.record)
+    return None if away is None else not away

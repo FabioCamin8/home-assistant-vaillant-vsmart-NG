@@ -64,7 +64,7 @@ checked on MiGo. They are not created for vSMART accounts.
 | --- | --- | --- |
 | Boiler mode | home `therm_mode` and the room modes of `homestatus` | `normal`, `dhw_only`, `frost_guard` |
 | Away | home `therm_mode` | |
-| Scheduled hot water | active event schedule | Whether the current slot enables hot water; off during Away |
+| Scheduled hot water | active event schedule and home `therm_mode` | Whether the current slot enables hot water; off during Away; unknown if the slot is on and the home mode is missing |
 
 ## Not implemented
 
