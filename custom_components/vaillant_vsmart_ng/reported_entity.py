@@ -158,6 +158,30 @@ def gateway_home_status(data: VaillantData, device_id: str) -> HomeStatus | None
     return None if home is None else data.home_statuses.get(home.id)
 
 
+def gateway_reachable(data: VaillantData, device_id: str) -> bool | None:
+    """Return the gateway's reachability from homestatus, else from homesdata.
+
+    The tested MiGo account reports it for the gateway only in homesdata.
+    """
+
+    value = data.module_records.get(device_id, {}).get("reachable")
+    if isinstance(value, bool):
+        return value
+    home = _gateway_home(data, device_id)
+    modules = None if home is None else home.record.get("modules")
+    if not isinstance(modules, list):
+        return None
+    values = [
+        module.get("reachable")
+        for module in modules
+        if isinstance(module, dict) and module.get("id") == device_id
+    ]
+    # Repeated records count only if they agree.
+    if not values or any(value is not values[0] for value in values):
+        return None
+    return values[0] if isinstance(values[0], bool) else None
+
+
 def boiler_mode(data: VaillantData, device_id: str) -> str | None:
     """MiGo: quick-action mode from the home mode and the room modes."""
 

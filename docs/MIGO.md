@@ -50,7 +50,8 @@ their field is reported again.
 | Boiler status | Same value as the climate entity | `homestatus`, else `getthermostatsdata` |
 | Boiler error, maintenance, low water pressure, internal error | module `boiler_error` | The raw codes are in the `errors` attribute. |
 | eBus error | module `ebus_error` | |
-| Gateway / thermostat reachable | `reachable` | |
+| Gateway reachable | module `reachable` | `homestatus`, else `homesdata`. The tested MiGo account reports it only in `homesdata`. |
+| Thermostat reachable | module `reachable`, else the room's | |
 
 Room values of a room that `homestatus` reports as unreachable are not used. A module or
 room for which `homestatus` returns conflicting records counts as not readable.

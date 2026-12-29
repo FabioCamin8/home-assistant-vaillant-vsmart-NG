@@ -29,6 +29,7 @@ from .reported_entity import (
     async_add_reported_entities,
     away_mode,
     dhw_schedule,
+    gateway_reachable,
     has_module_record,
     has_room_record,
     is_migo,
@@ -122,8 +123,9 @@ GATEWAY_BINARY_SENSORS = (
         translation_key="gateway_reachable",
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
-        value_fn=module_field("reachable", _bool),
-        available_fn=has_module_record,
+        value_fn=gateway_reachable,
+        available_fn=lambda data, device_id: has_module_record(data, device_id)
+        or gateway_reachable(data, device_id) is not None,
     ),
 )
 THERMOSTAT_BINARY_SENSORS = (

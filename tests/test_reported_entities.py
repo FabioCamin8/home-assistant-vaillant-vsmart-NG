@@ -580,3 +580,72 @@ async def test_setup_entry_selects_the_profile(hass, monkeypatch, client_id, pro
     assert await integration.async_setup_entry(hass, entry)
     assert type(created[0]) is ThermostatClient
     assert created[0].profile == profile
+
+
+@pytest.mark.parametrize("profile", [VAILLANT_PROFILE, MIGO_PROFILE])
+async def test_gateway_reachability_falls_back_to_homesdata(hass, profile):
+    """Homesdata creates the entity and keeps it readable without homestatus."""
+
+    cloud = Cloud()
+    del cloud.gateway["reachable"]
+    record = {"id": GATEWAY, "reachable": True}
+    cloud.home["modules"] = [record, {"id": THERMOSTAT}]
+    setup = await start(hass, cloud, profile)
+
+    reachable = setup.get(f"{GATEWAY}_gateway_reachable")
+    assert reachable.available and reachable.is_on is True
+
+    record["reachable"] = False
+    await setup.coordinator.async_refresh()
+    assert reachable.available and reachable.is_on is False
+
+    cloud.status_code = 429
+    await setup.coordinator.async_refresh()
+    assert reachable.available and reachable.is_on is False
+    assert not setup.get(f"{GATEWAY}_water_pressure").available
+
+    cloud.status_code = 200
+    del record["reachable"]
+    await setup.coordinator.async_refresh()
+    assert reachable.available and reachable.is_on is None
+
+    record["reachable"] = True
+    await setup.coordinator.async_refresh()
+    assert reachable.is_on is True
+    await setup.close()
+
+
+async def test_gateway_reachability_prefers_homestatus(hass):
+    """Homesdata is only read when homestatus does not report the field."""
+
+    cloud = Cloud()
+    cloud.gateway["reachable"] = False
+    cloud.home["modules"] = [{"id": GATEWAY, "reachable": True}]
+    setup = await start(hass, cloud)
+
+    assert setup.get(f"{GATEWAY}_gateway_reachable").is_on is False
+    await setup.close()
+
+
+@pytest.mark.parametrize(
+    "modules",
+    [
+        None,
+        5,
+        ["invalid", {"reachable": True}],
+        [{"id": GATEWAY}],
+        [{"id": GATEWAY, "reachable": 1}],
+        [{"id": THERMOSTAT, "reachable": True}],
+        [{"id": GATEWAY, "reachable": True}, {"id": GATEWAY, "reachable": False}],
+    ],
+)
+async def test_gateway_reachability_needs_a_valid_record(hass, modules):
+    """A missing, invalid or conflicting record creates no gateway entity."""
+
+    cloud = Cloud()
+    del cloud.gateway["reachable"]
+    cloud.home["modules"] = modules
+    setup = await start(hass, cloud)
+
+    assert f"{GATEWAY}_gateway_reachable" not in setup.ids()
+    await setup.close()
