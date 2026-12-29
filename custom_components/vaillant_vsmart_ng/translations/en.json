@@ -93,7 +93,17 @@
                 "name": "Thermostat firmware"
             },
             "battery_state": {
-                "name": "Battery state"
+                "name": "Battery state",
+                "state": {
+                    "full": "Full",
+                    "high": "High",
+                    "medium": "Medium",
+                    "low": "Low",
+                    "very_low": "Very low",
+                    "critical": "Critical",
+                    "max": "Maximum",
+                    "poor": "Poor"
+                }
             }
         },
         "binary_sensor": {
@@ -122,7 +132,7 @@
                 "name": "Boiler status"
             },
             "reachable": {
-                "name": "Reachable"
+                "name": "Thermostat reachable"
             },
             "gateway_reachable": {
                 "name": "Gateway reachable"

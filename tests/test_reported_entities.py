@@ -649,3 +649,29 @@ async def test_gateway_reachability_needs_a_valid_record(hass, modules):
 
     assert f"{GATEWAY}_gateway_reachable" not in setup.ids()
     await setup.close()
+
+
+@pytest.mark.parametrize("value", [0, 49.0, 67.25])
+async def test_signal_strength_format(hass, value):
+    """Report whole numbers as integers without rounding fractional samples."""
+    cloud = Cloud()
+    cloud.gateway["wifi_strength"] = cloud.thermostat["rf_strength"] = value
+    setup = await start(hass, cloud)
+    for key in (f"{GATEWAY}_wifi_strength", f"{THERMOSTAT}_rf_strength"):
+        entity = setup.get(key)
+        assert entity.native_value == value
+        assert type(entity.native_value) is (int if float(value).is_integer() else float)
+        assert entity.native_unit_of_measurement is None
+    await setup.close()
+
+
+@pytest.mark.parametrize("value", ["high", "full", "future_state"])
+async def test_battery_state_preserves_raw_value(hass, value):
+    """Translate only the display label, leaving automation states intact."""
+    cloud = Cloud()
+    cloud.thermostat["battery_state"] = value
+    setup = await start(hass, cloud)
+    entity = setup.get(f"{THERMOSTAT}_battery_state")
+    assert entity.translation_key == "battery_state"
+    assert entity.native_value == value
+    await setup.close()
