@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import (
 from vaillant_netatmo_api_ng import (
     ApiException,
     Home,
+    HomeStatus,
     Room,
     Device,
     Module,
@@ -34,6 +35,7 @@ from .room_setpoint import (
 )
 from .boiler_status import resolve_boiler_statuses
 from .home_targeting import target_home, target_room
+from .reported_fields import resolve_module_records, resolve_room_records
 
 UPDATE_INTERVAL = timedelta(minutes=5)
 
@@ -52,7 +54,8 @@ class VaillantData:
                  measurements: dict[tuple[str, str, MeasurementType], MeasurementItem],
                  room_temperatures: dict[str, float] | None = None,
                  boiler_statuses: dict[str, bool] | None = None,
-                 room_setpoints: dict[str, RoomSetpoint] | None = None) -> None:
+                 room_setpoints: dict[str, RoomSetpoint] | None = None,
+                 home_statuses: dict[str, HomeStatus] | None = None) -> None:
         """Initialize."""
 
         self.client = client
@@ -72,6 +75,11 @@ class VaillantData:
         self.room_temperatures = room_temperatures if room_temperatures is not None else {}
         self.boiler_statuses = boiler_statuses if boiler_statuses is not None else {}
         self.room_setpoints = room_setpoints if room_setpoints is not None else {}
+        # homestatus by home ID; a home whose read failed at this refresh is absent.
+        self.home_statuses = home_statuses if home_statuses is not None else {}
+        # Raw homestatus records by module ID (room_records: the module's room).
+        self.module_records = resolve_module_records(self.home_statuses)
+        self.room_records = resolve_room_records(homes, self.home_statuses)
 
 
 class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
@@ -103,6 +111,7 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
 
             # Homestatus is optional: failure must not affect boiler controls
             # or other entities. Legacy temperatures and boiler states remain fallback.
+            home_statuses = {}
             statuses_by_home = {}
             boiler_statuses_by_home = {}
             for home in homes:
@@ -110,6 +119,7 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
                     continue
                 try:
                     snapshot = await self._client.async_get_home_status_snapshot(home.id)
+                    home_statuses[home.id] = snapshot
                     statuses_by_home[home.id] = snapshot.rooms
                     boiler_statuses_by_home[home.id] = snapshot.boiler_statuses
                 except (ApiException, ValueError) as ex:
@@ -207,7 +217,7 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
 
             return VaillantData(
                 self._client, homes, devices, measurements, room_temperatures,
-                boiler_statuses, room_setpoints
+                boiler_statuses, room_setpoints, home_statuses
             )
         except RequestUnauthorizedException as ex:
             raise ConfigEntryAuthFailed from ex

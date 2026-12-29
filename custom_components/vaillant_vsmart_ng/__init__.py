@@ -11,7 +11,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType
-from vaillant_netatmo_api_ng import ThermostatClient, Token, TokenStore
+from vaillant_netatmo_api_ng import (
+    ThermostatClient,
+    Token,
+    TokenStore,
+    profile_for_client_id,
+)
 
 from .const import (
     DOMAIN,
@@ -52,6 +57,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     client = ThermostatClient(
         get_async_client(hass),
         TokenStore(client_id, client_secret, token, handle_token_update),
+        profile=profile_for_client_id(client_id),
     )
 
     coordinator = VaillantCoordinator(hass, client)
