@@ -52,6 +52,12 @@ def _room_temperature(data: VaillantData, module_id: str) -> float | None:
     return value
 
 
+def _signal_strength(value: object) -> int | float | None:
+    """Preserve fractional readings and omit the decimal for whole numbers."""
+    number = api_number(value)
+    return int(number) if number is not None and number.is_integer() else number
+
+
 def _text(value: object) -> str | None:
     """Return a non-empty string or an integer as text, otherwise None."""
 
@@ -95,7 +101,7 @@ GATEWAY_SENSORS = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=module_field("wifi_strength", api_number),
+        value_fn=module_field("wifi_strength", _signal_strength),
         available_fn=has_module_record,
     ),
     ReportedSensorDescription(
@@ -146,7 +152,7 @@ THERMOSTAT_SENSORS = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=module_field("rf_strength", api_number),
+        value_fn=module_field("rf_strength", _signal_strength),
         available_fn=has_module_record,
     ),
     ReportedSensorDescription(

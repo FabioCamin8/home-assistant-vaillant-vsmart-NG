@@ -93,7 +93,17 @@
                 "name": "Firmware termostato"
             },
             "battery_state": {
-                "name": "Stato batteria"
+                "name": "Stato batteria",
+                "state": {
+                    "full": "Carica",
+                    "high": "Alta",
+                    "medium": "Media",
+                    "low": "Bassa",
+                    "very_low": "Molto bassa",
+                    "critical": "Critica",
+                    "max": "Massima",
+                    "poor": "Scarsa"
+                }
             }
         },
         "binary_sensor": {
@@ -122,7 +132,7 @@
                 "name": "Stato caldaia"
             },
             "reachable": {
-                "name": "Raggiungibile"
+                "name": "Termostato raggiungibile"
             },
             "gateway_reachable": {
                 "name": "Gateway raggiungibile"
