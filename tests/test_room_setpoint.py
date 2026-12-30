@@ -46,8 +46,8 @@ def topology():
     """One thermostat in a home whose sync API repeats the room record."""
     room = SimpleNamespace(id="room", module_ids=["thermostat"])
     homes = [
-        SimpleNamespace(id="empty-home", rooms=[SimpleNamespace(id="empty", module_ids=[])]),
-        SimpleNamespace(id="home", rooms=[room, room]),
+        SimpleNamespace(id="empty-home", rooms=[SimpleNamespace(id="empty", module_ids=[])], record={}),
+        SimpleNamespace(id="home", rooms=[room, room], record={}),
     ]
     devices = [SimpleNamespace(
         id="device",

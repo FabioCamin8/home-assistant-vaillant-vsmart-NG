@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 from vaillant_netatmo_api_ng import MIGO_PROFILE, Home, HomeStatus, api_number
 
 from .entity import VaillantCoordinator, VaillantData
-from .home_targeting import target_home
+from .home_targeting import target_home, target_room
 from .migo_features import derive_boiler_mode, read_away_mode, read_therm_mode
 from .migo_schedule import current_week_minutes, get_event_schedule, zone_dhw_enabled
 
@@ -95,6 +95,35 @@ def async_add_reported_entities(
     entry.async_on_unload(coordinator.async_add_listener(async_discover))
 
 
+def async_add_reported_settings(
+    entry: ConfigEntry,
+    coordinator: VaillantCoordinator,
+    async_add_entities: AddEntitiesCallback,
+    find: Callable[[VaillantData], Iterable[Any]],
+) -> None:
+    """Add each setting that find returns once, at the first refresh that reports it.
+
+    Unlike a fixed list of candidates, find also sees homes and rooms that homesdata
+    lists only later.
+    """
+
+    added: set[str] = set()
+
+    @callback
+    def async_discover() -> None:
+        reported = [
+            entity
+            for entity in find(coordinator.data)
+            if entity.unique_id not in added and entity.reported_value is not None
+        ]
+        if reported:
+            added.update(entity.unique_id for entity in reported)
+            async_add_entities(reported)
+
+    async_discover()
+    entry.async_on_unload(coordinator.async_add_listener(async_discover))
+
+
 def thermostats(data: VaillantData) -> list[tuple[str, str]]:
     """Return the gateway and module ID of every thermostat."""
 
@@ -104,6 +133,31 @@ def thermostats(data: VaillantData) -> list[tuple[str, str]]:
         for module in device.modules
         if getattr(module, "type", None) == "NAThermVaillant"
     ]
+
+
+def homes_with_gateway(data: VaillantData) -> dict[str, str]:
+    """Return one gateway ID for each home, to attach the home's entities to."""
+
+    gateways: dict[str, str] = {}
+    for device_id in sorted(data.devices):
+        home = _gateway_home(data, device_id)
+        if home is not None and home.id:
+            gateways.setdefault(home.id, device_id)
+    return gateways
+
+
+def rooms_with_thermostat(
+    data: VaillantData,
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """Return one (gateway, thermostat) ID pair for each (home, room) ID pair."""
+
+    rooms: dict[tuple[str, str], tuple[str, str]] = {}
+    for device_id, module_id in sorted(thermostats(data)):
+        home = target_home(data.homes.values(), [module_id])
+        room = target_room(data.homes.values(), module_id)
+        if home is not None and home.id and room is not None and room.id:
+            rooms.setdefault((home.id, room.id), (device_id, module_id))
+    return rooms
 
 
 def is_migo(coordinator: VaillantCoordinator) -> bool:

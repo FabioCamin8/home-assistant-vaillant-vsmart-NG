@@ -39,6 +39,9 @@
         "number": {
             "default_setpoint_duration": {
                 "name": "Durata setpoint manuale"
+            },
+            "temperature_offset": {
+                "name": "Correzione temperatura"
             }
         },
         "sensor": {
@@ -141,6 +144,9 @@
         "switch": {
             "hwb": {
                 "name": "Boost acqua calda sanitaria"
+            },
+            "anticipation": {
+                "name": "Anticipazione riscaldamento"
             }
         },
         "water_heater": {

@@ -1,4 +1,6 @@
 """Vaillant vSMART entity classes."""
+import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import timedelta, datetime
 import logging
 from typing import Any
@@ -17,6 +19,8 @@ from vaillant_netatmo_api_ng import (
     Room,
     Device,
     Module,
+    NonOkResponseException,
+    NonRetryableException,
     Program,
     ThermostatClient,
     RequestUnauthorizedException,
@@ -34,10 +38,15 @@ from .room_setpoint import (
     select_climate_setpoint,
 )
 from .boiler_status import resolve_boiler_statuses
+from .heating_settings import HeatingSettings, resolve_heating_settings
 from .home_targeting import target_home, target_room
 from .reported_fields import resolve_module_records, resolve_room_records
 
 UPDATE_INTERVAL = timedelta(minutes=5)
+
+# Seconds before each homesdata read that checks a changed setting. The cloud can take
+# a few seconds to report a new value; the command itself is sent only once.
+READ_BACK_DELAYS = (0, 3, 7, 10)
 
 UNKNOWN_PLACEMENT_ERROR = (
     "Cannot tell which Vaillant home and room to send this command to: "
@@ -55,7 +64,8 @@ class VaillantData:
                  room_temperatures: dict[str, float] | None = None,
                  boiler_statuses: dict[str, bool] | None = None,
                  room_setpoints: dict[str, RoomSetpoint] | None = None,
-                 home_statuses: dict[str, HomeStatus] | None = None) -> None:
+                 home_statuses: dict[str, HomeStatus] | None = None,
+                 heating_settings: dict[str, HeatingSettings] | None = None) -> None:
         """Initialize."""
 
         self.client = client
@@ -80,6 +90,11 @@ class VaillantData:
         # Raw homestatus records by module ID (room_records: the module's room).
         self.module_records = resolve_module_records(self.home_statuses)
         self.room_records = resolve_room_records(homes, self.home_statuses)
+        # Settings by home ID. async_change_setting replaces them between refreshes.
+        self.heating_settings = (
+            heating_settings if heating_settings is not None
+            else resolve_heating_settings(homes)
+        )
 
 
 class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
@@ -97,6 +112,8 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
         )
 
         self._client = client
+        self._setting_lock = asyncio.Lock()
+        self._settings_reads = 0
 
     async def _update_method(self) -> VaillantData:
         """Fetch data from API endpoint.
@@ -105,6 +122,7 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
         so entities can quickly look up their data.
         """
 
+        settings_reads = self._settings_reads
         try:
             homes = await self._client.async_get_homes_data()
             devices = await self._client.async_get_thermostats_data()
@@ -217,13 +235,67 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
 
             return VaillantData(
                 self._client, homes, devices, measurements, room_temperatures,
-                boiler_statuses, room_setpoints, home_statuses
+                boiler_statuses, room_setpoints, home_statuses,
+                # A setting changed during this refresh was read back after homes.
+                self.data.heating_settings
+                if self._settings_reads != settings_reads else None,
             )
         except RequestUnauthorizedException as ex:
             raise ConfigEntryAuthFailed from ex
         except ApiException as ex:
             _LOGGER.exception(ex)
             raise UpdateFailed(f"Error communicating with API: {ex}") from ex
+
+    async def async_change_setting(
+        self,
+        name: str,
+        send: Callable[[ThermostatClient], Awaitable[None]],
+        is_applied: Callable[[], bool],
+    ) -> None:
+        """Send one settings command, then read homesdata until it reports the change.
+
+        The command is never sent again and the number of reads is limited. Entities
+        only ever show values that homesdata reported. Changes run one at a time, so
+        that each check sees its own command.
+        """
+
+        async with self._setting_lock:
+            try:
+                await send(self._client)
+            except (NonOkResponseException, NonRetryableException) as ex:
+                # Do not log exception bodies; they may include account IDs.
+                raise HomeAssistantError(
+                    f"Unable to change {name}: the cloud rejected the command "
+                    f"({type(ex).__name__})"
+                ) from ex
+            except (ApiException, ValueError) as ex:
+                raise HomeAssistantError(
+                    f"No valid answer to the command to change {name} "
+                    f"({type(ex).__name__}). It may have been applied: check the "
+                    "value after the next refresh before repeating it"
+                ) from ex
+
+            for delay in READ_BACK_DELAYS:
+                await asyncio.sleep(delay)
+                try:
+                    homes = await self._client.async_get_homes_data()
+                except ApiException as ex:
+                    # The library has already repeated the read where that can help.
+                    _LOGGER.warning("Unable to check %s (%s)", name, type(ex).__name__)
+                    break
+                except (NonOkResponseException, KeyError, ValueError) as ex:
+                    _LOGGER.debug("Unable to check %s (%s)", name, type(ex).__name__)
+                    continue
+                self._settings_reads += 1
+                self.data.heating_settings = resolve_heating_settings(homes)
+                self.async_update_listeners()
+                if is_applied():
+                    return
+
+        raise HomeAssistantError(
+            f"The cloud accepted the command to change {name}, but the new value is not "
+            "confirmed yet. Check it after the next refresh before repeating it"
+        )
 
 
 class VaillantDeviceEntity(CoordinatorEntity[VaillantData]):

@@ -13,9 +13,9 @@ the same for both.
 
 ## Requests
 
-These entities need no request of their own. They use the responses that every refresh
-(about five minutes) already reads: `homesdata`, `getthermostatsdata` and, once per home,
-`homestatus`.
+A refresh needs no extra request for these entities. They use the responses that every
+refresh (about five minutes) already reads: `homesdata`, `getthermostatsdata` and, once per
+home, `homestatus`. Only a changed setting is read back separately, see [Settings](#settings).
 
 The library also offers `getreadonlydevicestate`, the detailed `homesdata` and
 `getconfigs`. The integration does not call them, because no entity uses them yet. On the
@@ -67,7 +67,35 @@ checked on MiGo. They are not created for vSMART accounts.
 | Away | home `therm_mode` | |
 | Scheduled hot water | active event schedule and home `therm_mode` | Whether the current slot enables hot water; off during Away; unknown if the slot is on and the home mode is missing |
 
+## Settings
+
+| Entity | Source | Command | Device |
+| --- | --- | --- | --- |
+| Heating anticipation (switch) | home `anticipation` | `api/sethomedata`, with the home ID and `anticipation` only | The home's gateway |
+| Temperature offset (number, °C) | room `measure_offset_NAVaillant_temperature` | `api/setroommeasureoffset`, with the home and room IDs | The room's thermostat |
+
+Both values come from the regular `homesdata` response. There is one switch for each home
+and one number for each room, also when a home has several gateways or a room several
+thermostats. The rules above apply: `false` and `0` are valid, an entity is created once
+its field has been reported, and a field that goes missing later makes the state unknown.
+If `homesdata` no longer lists the home or room, the entity is unavailable.
+
+A change works like this:
+
+1. The command is sent once. An application error on HTTP 200 counts as a failure.
+2. `homesdata` is read at once, and up to three more times after 3, 7 and 10 seconds,
+   until it reports the new value. The command is not sent again.
+3. The entity shows only values that `homesdata` reported. If the new one is still missing
+   after the last read, the action ends with an error that says so. The next regular
+   refresh shows the actual value.
+
+Changes run one at a time. These reads update only the two settings, so a room temperature
+corrected by a new offset follows with a regular refresh.
+
+The number accepts −5 to 5 °C in steps of 0.1 °C. This range is provisional: the limits in
+the official apps have not been confirmed. The offset is a temperature difference, so it is
+always in °C, also when Home Assistant uses °F.
+
 ## Not implemented
 
-Everything here is read-only. Heating and hot water settings, quick actions and schedule
-changes are not part of it.
+Other heating and hot water settings, quick actions and schedule changes.

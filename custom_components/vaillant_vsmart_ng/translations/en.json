@@ -39,6 +39,9 @@
         "number": {
             "default_setpoint_duration": {
                 "name": "Default setpoint duration"
+            },
+            "temperature_offset": {
+                "name": "Temperature offset"
             }
         },
         "sensor": {
@@ -141,6 +144,9 @@
         "switch": {
             "hwb": {
                 "name": "Hot water boost"
+            },
+            "anticipation": {
+                "name": "Heating anticipation"
             }
         },
         "water_heater": {

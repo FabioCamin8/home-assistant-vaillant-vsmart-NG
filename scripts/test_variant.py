@@ -22,6 +22,7 @@ TESTS = (
     "test_migo_features.py",
     "test_migo_schedule.py",
     "test_reported_entities.py",
+    "test_heating_settings.py",
 )
 
 

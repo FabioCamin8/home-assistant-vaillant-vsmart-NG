@@ -22,11 +22,11 @@ It uses the Vaillant cloud's `homestatus` endpoint to improve the synchronizatio
 | Platform | Functionality |
 | --- | --- |
 | Climate | Room temperature, target temperature, heating status and thermostat controls |
-| Number | Default setpoint duration |
+| Number | Default setpoint duration, room temperature offset when reported |
 | Select | Active heating schedule |
 | Sensor | Battery, energy, duration, water pressure, room temperature and other reported measurements |
 | Binary sensor | Boiler status, fault indicators and connectivity when reported |
-| Switch | Heating schedules and hot water boost |
+| Switch | Heating schedules, hot water boost, heating anticipation when reported |
 | Water heater | Domestic hot water monitoring and control |
 
 Additional improvements include:
@@ -68,6 +68,22 @@ labels are translated in English and Italian. Automations still use the raw stat
 
 See [docs/MIGO.md](docs/MIGO.md) for the source of each value and when an entity is
 unavailable.
+
+### Heating anticipation and temperature offset
+
+These two settings are created when `homesdata` reports them, for vSMART and MiGo alike:
+
+- **Heating anticipation:** a switch for each home, on the gateway device.
+- **Temperature offset:** a number in °C for each room, on the thermostat device. It
+  corrects the measured room temperature.
+
+After a change, the integration reads the value back for up to about 20 seconds and shows
+the new one only once the cloud reports it. If that takes longer, the action ends with an
+error, although the cloud accepted the command: check the value after the next refresh
+before repeating it. The range of ±5 °C is provisional, because the limits of the official
+apps have not been confirmed.
+
+See [docs/MIGO.md](docs/MIGO.md#settings) for the details.
 
 ### Manual setpoint end time
 

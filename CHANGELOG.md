@@ -1,5 +1,13 @@
 # Changelog — Home Assistant Vaillant vSMART NG
 
+## Unreleased
+
+- Add a heating anticipation switch for each home and a temperature offset number in °C for each room, for vSMART and MiGo. Each one is created only once `homesdata` reports its field. Regular refreshes send no additional requests.
+- After a change, read the value back up to four times without sending the command again. The entity shows the new value only once the cloud reports it.
+- The offset range of ±5 °C is provisional until it has been compared with the official apps.
+- Use `vaillant-netatmo-api-ng==0.7.0` for both domains.
+- Existing entities keep their IDs, sources and behavior.
+
 ## 0.3.0 — Shared vSMART and MiGo sensors
 
 - Distinguish thermostat and gateway connectivity in English and Italian. Existing entity IDs are preserved.

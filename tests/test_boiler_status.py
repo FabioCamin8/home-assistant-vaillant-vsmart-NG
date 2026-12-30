@@ -15,7 +15,7 @@ from custom_components.vaillant_vsmart_ng.entity import VaillantCoordinator
 def topology(legacy=True):
     """Build one known thermostat with two repeated home room records."""
     room = SimpleNamespace(id="room", module_ids=["thermostat"])
-    homes = [SimpleNamespace(id="home", rooms=[room, room])]
+    homes = [SimpleNamespace(id="home", rooms=[room, room], record={})]
     module = SimpleNamespace(
         id="thermostat", type="NAThermVaillant", boiler_status=legacy,
         therm_program_list=[], measured=SimpleNamespace(temperature=19.7),
