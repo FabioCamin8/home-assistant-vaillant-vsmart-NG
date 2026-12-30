@@ -92,9 +92,9 @@ A change works like this:
 Changes run one at a time. These reads update only the two settings, so a room temperature
 corrected by a new offset follows with a regular refresh.
 
-The number accepts −5 to 5 °C in steps of 0.1 °C. This range is provisional: the limits in
-the official apps have not been confirmed. The offset is a temperature difference, so it is
-always in °C, also when Home Assistant uses °F.
+The number accepts −5 to 5 °C in steps of 0.1 °C, the range of the official vSMART and MiGo
+apps, and is shown as an input box. The offset is a temperature difference, so it is always
+in °C, also when Home Assistant uses °F.
 
 ## Not implemented
 

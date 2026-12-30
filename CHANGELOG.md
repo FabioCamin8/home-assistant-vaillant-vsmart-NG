@@ -4,7 +4,7 @@
 
 - Add a heating anticipation switch for each home and a temperature offset number in °C for each room, for vSMART and MiGo. Each one is created only once `homesdata` reports its field. Regular refreshes send no additional requests.
 - After a change, read the value back up to four times without sending the command again. The entity shows the new value only once the cloud reports it.
-- The offset range of ±5 °C is provisional until it has been compared with the official apps.
+- The offset accepts −5 to 5 °C in steps of 0.1 °C, like the official vSMART and MiGo apps, and is entered in a number box.
 - Use `vaillant-netatmo-api-ng==0.7.0` for both domains.
 - Existing entities keep their IDs, sources and behavior.
 

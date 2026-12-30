@@ -80,8 +80,8 @@ These two settings are created when `homesdata` reports them, for vSMART and MiG
 After a change, the integration reads the value back for up to about 20 seconds and shows
 the new one only once the cloud reports it. If that takes longer, the action ends with an
 error, although the cloud accepted the command: check the value after the next refresh
-before repeating it. The range of ±5 °C is provisional, because the limits of the official
-apps have not been confirmed.
+before repeating it. The offset accepts −5 to 5 °C in steps of 0.1 °C, like the official
+vSMART and MiGo apps.
 
 See [docs/MIGO.md](docs/MIGO.md#settings) for the details.
 

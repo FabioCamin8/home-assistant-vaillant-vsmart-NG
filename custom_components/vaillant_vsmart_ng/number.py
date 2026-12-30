@@ -7,6 +7,7 @@ import logging
 from homeassistant.components.number import (
     NumberEntity,
     NumberDeviceClass,
+    NumberMode,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature, UnitOfTime
@@ -23,7 +24,7 @@ from .reported_entity import async_add_reported_settings, rooms_with_thermostat
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
-# Provisional: the range that the official apps allow has not been confirmed.
+# The range and step of the official vSMART and MiGo apps, in °C.
 MAX_TEMPERATURE_OFFSET = 5.0
 TEMPERATURE_OFFSET_STEP = 0.1
 
@@ -134,6 +135,8 @@ class VaillantTemperatureOffsetNumber(VaillantModuleEntity, NumberEntity):
     _attr_native_min_value = -MAX_TEMPERATURE_OFFSET
     _attr_native_max_value = MAX_TEMPERATURE_OFFSET
     _attr_native_step = TEMPERATURE_OFFSET_STEP
+    # Typed in: a slider is easy to move by accident and hard to set to a tenth.
+    _attr_mode = NumberMode.BOX
 
     def __init__(
         self,

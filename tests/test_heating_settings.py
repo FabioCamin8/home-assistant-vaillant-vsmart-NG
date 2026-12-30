@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from homeassistant.components.number import NumberMode
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 import httpx
@@ -549,6 +550,25 @@ async def test_offset_is_not_converted_like_an_absolute_temperature(
     assert entity.unit_of_measurement == "°C"
     assert entity.value == 0.5
     assert (entity.min_value, entity.max_value, entity.step) == (-5.0, 5.0, 0.1)
+
+
+async def test_offset_is_typed_in_and_the_duration_control_is_unchanged(hass, start):
+    """Only the offset uses an input box, with the range of the official apps."""
+
+    setup = await start(Cloud())
+    entry = SimpleNamespace(entry_id="entry", async_on_unload=setup.unload.append)
+    added = []
+    await number.async_setup_entry(hass, entry, added.append)
+    duration = added[0][0]
+    offset = setup.entities["room-a_temperature_offset"]
+
+    def limits(entity):
+        return entity.native_min_value, entity.native_max_value, entity.native_step
+
+    assert offset.mode == NumberMode.BOX
+    assert limits(offset) == (-5.0, 5.0, 0.1)
+    assert duration.mode == NumberMode.AUTO
+    assert limits(duration) == (5.0, 720.0, 5.0)
 
 
 @pytest.mark.parametrize("platform", [switch, number])
