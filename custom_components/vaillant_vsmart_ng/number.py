@@ -16,8 +16,13 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .command_errors import describe_error
 from .const import DOMAIN
-from vaillant_netatmo_api_ng import ApiException, RequestUnauthorizedException
+from vaillant_netatmo_api_ng import (
+    ApiException,
+    NonOkResponseException,
+    RequestUnauthorizedException,
+)
 
 from .entity import VaillantCoordinator, VaillantDeviceEntity, VaillantModuleEntity
 from .reported_entity import async_add_reported_settings, rooms_with_thermostat
@@ -113,11 +118,11 @@ class VaillantDeviceNumber(VaillantDeviceEntity, NumberEntity):
             )
         except RequestUnauthorizedException:
             raise
-        except ApiException as ex:
-            _LOGGER.exception("Unable to update default setpoint duration: %s", ex)
+        except (ApiException, NonOkResponseException) as ex:
+            _LOGGER.error("Unable to update default setpoint duration: %s", describe_error(ex))
             raise HomeAssistantError(
                 "Unable to update default setpoint duration"
-            ) from ex
+            ) from None
 
         await self.coordinator.async_request_refresh()
 

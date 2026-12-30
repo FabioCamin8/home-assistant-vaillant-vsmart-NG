@@ -6,6 +6,8 @@
 - After a change, read the value back up to four times without sending the command again. The entity shows the new value only once the cloud reports it.
 - The offset accepts −5 to 5 °C in steps of 0.1 °C, like the official vSMART and MiGo apps, and is entered in a number box.
 - Use `vaillant-netatmo-api-ng==0.7.0` for both domains.
+- When the cloud rejects a command in an HTTP 200 response, show the error of that action, such as "Unable to set target temperature", instead of the library's exception.
+- Log failed commands with the exception type and HTTP status only. Raw responses and account IDs no longer appear in the log or in the error's traceback.
 - Existing entities keep their IDs, sources and behavior.
 
 ## 0.3.0 — Shared vSMART and MiGo sensors
