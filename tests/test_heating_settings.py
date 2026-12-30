@@ -6,7 +6,9 @@ The real library client runs against a fake cloud: only the HTTP transport is re
 import asyncio
 from datetime import timedelta
 import json
+import logging
 from pathlib import Path
+import traceback
 from types import SimpleNamespace
 
 from homeassistant.components.number import NumberMode
@@ -97,7 +99,7 @@ class Cloud:
             room[OFFSET] = data["offset"]
 
     def answer(self, path, data):
-        """Return the status code and body of one answer."""
+        """Return the status code and body of one answer, or the exception to raise."""
 
         if path in WRITES:
             if self.write_answer == (200, {"status": "ok"}):
@@ -136,8 +138,12 @@ class Cloud:
         is_json = request.headers["content-type"].startswith("application/json")
         data = json.loads(request.content) if is_json else None
         self.requests.append((path, data))
-        status_code, body = self.answer(path, data)
-        response = httpx.Response(status_code, json=body)
+        answer = self.answer(path, data)
+        if isinstance(answer, Exception):
+            raise answer
+        status_code, body = answer
+        content = {"text": body} if isinstance(body, str) else {"json": body}
+        response = httpx.Response(status_code, **content)
         response.elapsed = timedelta(0)
         return response
 
@@ -434,34 +440,91 @@ async def test_unconfirmed_value_is_reported_after_the_last_read(start, sleeps):
     assert entity.is_on is True
 
 
-@pytest.mark.parametrize(
-    ("answer", "message"),
-    [
-        ((200, {"status": "ok", "error": {"code": 21}}), "rejected"),
-        ((200, {"status": "ok", "body": {"errors": [{"code": 6}]}}), "rejected"),
-        ((400, {"error": {"code": 21}}), "rejected"),
-        ((404, {}), "rejected"),
-        ((429, {}), "rejected"),
-        ((500, {}), "may have been applied"),
-    ],
+PRIVATE = "private-value"
+CONTROLS = pytest.mark.parametrize(
+    "unique_id", ["home-b_anticipation", "room-c_temperature_offset"]
 )
-@pytest.mark.parametrize("unique_id", ["home-a_anticipation", "room-a_temperature_offset"])
-async def test_failed_command_is_an_error_without_ids(start, unique_id, answer, message):
-    """An application error on HTTP 200 counts too; nothing is resent or read back."""
 
+
+async def change(entity):
+    """Change either control to a value that differs from the reported one."""
+
+    if hasattr(entity, "async_turn_on"):
+        await entity.async_turn_on()
+    else:
+        await entity.async_set_native_value(1)
+
+
+def assert_nothing_private(error, caplog):
+    """Check the message, the traceback Home Assistant could log, and every log line."""
+
+    shown = "".join(traceback.format_exception(error)) + caplog.text
+    for value in (PRIVATE, "home-b", "room-c"):
+        assert value not in shown
+
+
+@pytest.mark.parametrize(
+    ("answer", "message", "reason"),
+    [
+        ((200, {"status": "ok", "error": {"code": 21, "message": PRIVATE}}),
+         "rejected", "NonOkResponseException"),
+        ((200, {"status": "ok", "body": {"errors": [{"code": 6, "id": PRIVATE}]}}),
+         "rejected", "NonOkResponseException"),
+        ((400, {"error": PRIVATE}), "rejected", "RequestClientException, HTTP 400"),
+        ((404, {"error": PRIVATE}), "rejected", "RequestUnsupportedException, HTTP 404"),
+        ((429, {"error": PRIVATE}), "rejected", "RequestBackoffException, HTTP 429"),
+        ((500, {"error": PRIVATE}), "may have been applied",
+         "RequestServerException, HTTP 500"),
+        ((200, f"<html>{PRIVATE}</html>"), "may have been applied", "JSONDecodeError"),
+        (httpx.ReadTimeout(PRIVATE), "may have been applied", "NetworkTimeoutException"),
+    ],
+    ids=["error", "errors", "400", "404", "429", "500", "not-json", "timeout"],
+)
+@CONTROLS
+async def test_failed_command_is_sent_once_and_shows_nothing_private(
+    start, caplog, unique_id, answer, message, reason
+):
+    """Rejected and uncertain commands differ; none is resent or read back."""
+
+    caplog.set_level(logging.DEBUG)
     cloud = Cloud()
     cloud.write_answer = answer
     setup = await start(cloud)
-    entity = setup.entities[unique_id]
+    caplog.clear()
 
     with pytest.raises(HomeAssistantError, match=message) as error:
-        if unique_id == "home-a_anticipation":
-            await entity.async_turn_on()
-        else:
-            await entity.async_set_native_value(1)
-    assert "home-a" not in str(error.value) and "room-a" not in str(error.value)
-    assert len(cloud.requests) == 1
-    assert not entity.reported_value
+        await change(setup.entities[unique_id])
+
+    assert len(cloud.requests) == len(cloud.writes()) == 1
+    assert not setup.entities[unique_id].reported_value
+    assert any(line.endswith(f": {reason}") for line in caplog.messages)
+    assert_nothing_private(error.value, caplog)
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [(429, {"error": PRIVATE})],
+        [(200, {"status": "error", "error": PRIVATE})] * len(READ_BACK_DELAYS),
+    ],
+    ids=["rate-limit", "application-error"],
+)
+@CONTROLS
+async def test_failed_read_back_shows_nothing_private(start, caplog, unique_id, answers):
+    """An accepted command whose check fails is not resent either."""
+
+    caplog.set_level(logging.DEBUG)
+    cloud = Cloud()
+    setup = await start(cloud)
+    caplog.clear()
+    cloud.read_answers = list(answers)
+
+    with pytest.raises(HomeAssistantError, match="not confirmed yet") as error:
+        await change(setup.entities[unique_id])
+
+    assert len(cloud.writes()) == 1
+    assert cloud.paths()[1:] == ["homesdata"] * len(answers)
+    assert_nothing_private(error.value, caplog)
 
 
 async def test_failed_read_back_keeps_the_last_value(start, sleeps):

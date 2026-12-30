@@ -38,6 +38,7 @@ from .room_setpoint import (
     select_climate_setpoint,
 )
 from .boiler_status import resolve_boiler_statuses
+from .command_errors import describe_error
 from .heating_settings import HeatingSettings, resolve_heating_settings
 from .home_targeting import target_home, target_room
 from .reported_fields import resolve_module_records, resolve_room_records
@@ -262,18 +263,19 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
         async with self._setting_lock:
             try:
                 await send(self._client)
+            # "from None": the library's exceptions can include raw responses and account
+            # IDs, which a traceback would show.
             except (NonOkResponseException, NonRetryableException) as ex:
-                # Do not log exception bodies; they may include account IDs.
+                _LOGGER.error("Unable to change %s: %s", name, describe_error(ex))
                 raise HomeAssistantError(
-                    f"Unable to change {name}: the cloud rejected the command "
-                    f"({type(ex).__name__})"
-                ) from ex
+                    f"Unable to change {name}: the cloud rejected the command"
+                ) from None
             except (ApiException, ValueError) as ex:
+                _LOGGER.error("No valid answer changing %s: %s", name, describe_error(ex))
                 raise HomeAssistantError(
-                    f"No valid answer to the command to change {name} "
-                    f"({type(ex).__name__}). It may have been applied: check the "
-                    "value after the next refresh before repeating it"
-                ) from ex
+                    f"No valid answer to the command to change {name}. It may have been "
+                    "applied: check the value after the next refresh before repeating it"
+                ) from None
 
             for delay in READ_BACK_DELAYS:
                 await asyncio.sleep(delay)
@@ -281,10 +283,10 @@ class VaillantCoordinator(DataUpdateCoordinator[VaillantData]):
                     homes = await self._client.async_get_homes_data()
                 except ApiException as ex:
                     # The library has already repeated the read where that can help.
-                    _LOGGER.warning("Unable to check %s (%s)", name, type(ex).__name__)
+                    _LOGGER.warning("Unable to check %s: %s", name, describe_error(ex))
                     break
                 except (NonOkResponseException, KeyError, ValueError) as ex:
-                    _LOGGER.debug("Unable to check %s (%s)", name, type(ex).__name__)
+                    _LOGGER.debug("Unable to check %s: %s", name, describe_error(ex))
                     continue
                 self._settings_reads += 1
                 self.data.heating_settings = resolve_heating_settings(homes)

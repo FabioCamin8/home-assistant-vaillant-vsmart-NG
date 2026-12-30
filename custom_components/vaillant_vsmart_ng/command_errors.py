@@ -6,10 +6,8 @@ account IDs, so neither is logged.
 
 from __future__ import annotations
 
-from vaillant_netatmo_api_ng import ApiException, NonOkResponseException
 
-
-def describe_error(ex: ApiException | NonOkResponseException) -> str:
+def describe_error(ex: Exception) -> str:
     """Return the exception type and, when there is one, the HTTP status."""
 
     response = getattr(ex, "response", None)
