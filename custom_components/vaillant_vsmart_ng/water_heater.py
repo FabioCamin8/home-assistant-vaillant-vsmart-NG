@@ -15,10 +15,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from vaillant_netatmo_api_ng import (
     ApiException,
+    NonOkResponseException,
     RequestUnauthorizedException,
     SystemMode,
 )
 
+from .command_errors import describe_error
 from .const import (
     DOMAIN,
 )
@@ -159,11 +161,11 @@ class VaillantWaterHeater(VaillantDeviceEntity, WaterHeaterEntity):
             )
         except RequestUnauthorizedException:
             raise
-        except ApiException as ex:
-            _LOGGER.exception("Unable to set water heater operation mode: %s", ex)
+        except (ApiException, NonOkResponseException) as ex:
+            _LOGGER.error("Unable to set water heater operation mode: %s", describe_error(ex))
             raise HomeAssistantError(
                 "Unable to set water heater operation mode"
-            ) from ex
+            ) from None
 
         await self.coordinator.async_request_refresh()
 
@@ -183,8 +185,8 @@ class VaillantWaterHeater(VaillantDeviceEntity, WaterHeaterEntity):
             )
         except RequestUnauthorizedException:
             raise
-        except ApiException as ex:
-            _LOGGER.exception("Unable to set water temperature: %s", ex)
-            raise HomeAssistantError("Unable to set water temperature") from ex
+        except (ApiException, NonOkResponseException) as ex:
+            _LOGGER.error("Unable to set water temperature: %s", describe_error(ex))
+            raise HomeAssistantError("Unable to set water temperature") from None
 
         await self.coordinator.async_request_refresh()

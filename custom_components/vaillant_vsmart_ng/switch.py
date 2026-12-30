@@ -9,8 +9,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from vaillant_netatmo_api_ng import ApiException, RequestUnauthorizedException
+from vaillant_netatmo_api_ng import (
+    ApiException,
+    NonOkResponseException,
+    RequestUnauthorizedException,
+)
 
+from .command_errors import describe_error
 from .const import DOMAIN
 from .entity import VaillantCoordinator, VaillantDeviceEntity, VaillantProgramEntity
 
@@ -75,9 +80,9 @@ class VaillantScheduleSwitch(VaillantProgramEntity, SwitchEntity):
             )
         except RequestUnauthorizedException:
             raise
-        except ApiException as ex:
-            _LOGGER.exception("Unable to activate schedule: %s", ex)
-            raise HomeAssistantError("Unable to activate schedule") from ex
+        except (ApiException, NonOkResponseException) as ex:
+            _LOGGER.error("Unable to activate schedule: %s", describe_error(ex))
+            raise HomeAssistantError("Unable to activate schedule") from None
 
         await self.coordinator.async_request_refresh()
 
@@ -127,9 +132,9 @@ class VaillantHwbSwitch(VaillantDeviceEntity, SwitchEntity):
             )
         except RequestUnauthorizedException:
             raise
-        except ApiException as ex:
-            _LOGGER.exception("Unable to enable hot water boost: %s", ex)
-            raise HomeAssistantError("Unable to enable hot water boost") from ex
+        except (ApiException, NonOkResponseException) as ex:
+            _LOGGER.error("Unable to enable hot water boost: %s", describe_error(ex))
+            raise HomeAssistantError("Unable to enable hot water boost") from None
 
         await self.coordinator.async_request_refresh()
 
@@ -144,8 +149,8 @@ class VaillantHwbSwitch(VaillantDeviceEntity, SwitchEntity):
             )
         except RequestUnauthorizedException:
             raise
-        except ApiException as ex:
-            _LOGGER.exception("Unable to disable hot water boost: %s", ex)
-            raise HomeAssistantError("Unable to disable hot water boost") from ex
+        except (ApiException, NonOkResponseException) as ex:
+            _LOGGER.error("Unable to disable hot water boost: %s", describe_error(ex))
+            raise HomeAssistantError("Unable to disable hot water boost") from None
 
         await self.coordinator.async_request_refresh()

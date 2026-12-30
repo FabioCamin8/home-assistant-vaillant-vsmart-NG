@@ -1,11 +1,26 @@
 """Regression tests for API and measurement failure handling."""
+import traceback
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+from homeassistant.components.climate.const import (
+    PRESET_AWAY,
+    PRESET_NONE,
+    HVACMode,
+)
 from homeassistant.exceptions import HomeAssistantError
 import pytest
-from vaillant_netatmo_api_ng import ApiException, MeasurementType
+from vaillant_netatmo_api_ng import (
+    ApiException,
+    MeasurementType,
+    NonOkResponseException,
+    RequestClientException,
+    RequestUnauthorizedException,
+    ThermostatClient,
+)
 
+from custom_components.vaillant_vsmart_ng.climate import VaillantClimate
+from custom_components.vaillant_vsmart_ng.command_errors import describe_error
 from custom_components.vaillant_vsmart_ng.const import DOMAIN
 from custom_components.vaillant_vsmart_ng.entity import (
     VaillantCoordinator,
@@ -14,6 +29,7 @@ from custom_components.vaillant_vsmart_ng.entity import (
     VaillantProgramEntity,
     VaillantMeasurementEntity,
 )
+from custom_components.vaillant_vsmart_ng.number import VaillantDeviceNumber
 from custom_components.vaillant_vsmart_ng.sensor import (
     VaillantDurationSensor,
     VaillantEnergySensor,
@@ -22,8 +38,13 @@ from custom_components.vaillant_vsmart_ng.switch import (
     VaillantHwbSwitch,
     VaillantScheduleSwitch,
 )
+from custom_components.vaillant_vsmart_ng.water_heater import (
+    SUPPORTED_WATER_HEATER_MODES,
+    VaillantWaterHeater,
+)
 
 from .conftest import CONFIG_ENTRY_ID
+from .test_home_targeting import TWO_HOMES, coordinator_for
 
 
 def api_error(message):
@@ -165,3 +186,125 @@ async def test_device_info_firmware_version_is_string_or_none(
                                 "module" if entity_class is VaillantModuleEntity else
                                 "program" if entity_class is VaillantProgramEntity else
                                 f"module_{MeasurementType.SUM_BOILER_ON}")
+
+
+# The commands that send one request and then refresh: entity, call and error message.
+CLIMATE = (VaillantClimate, "device", "thermostat")
+SCHEDULE = (VaillantScheduleSwitch, "device", "thermostat", "program")
+BOOST = (VaillantHwbSwitch, "device")
+COMMANDS = {
+    "climate-heat": (
+        CLIMATE, "async_set_hvac_mode", (HVACMode.HEAT,), "Unable to set HVAC mode"),
+    "climate-auto": (
+        CLIMATE, "async_set_hvac_mode", (HVACMode.AUTO,), "Unable to set HVAC mode"),
+    "climate-away": (
+        CLIMATE, "async_set_preset_mode", (PRESET_AWAY,), "Unable to set HVAC preset"),
+    "climate-no-preset": (
+        CLIMATE, "async_set_preset_mode", (PRESET_NONE,), "Unable to set HVAC preset"),
+    "climate-temperature": (
+        CLIMATE, "async_set_temperature", {"temperature": 20.5},
+        "Unable to set target temperature"),
+    "schedule": (SCHEDULE, "async_turn_on", (), "Unable to activate schedule"),
+    "boost-on": (BOOST, "async_turn_on", (), "Unable to enable hot water boost"),
+    "boost-off": (BOOST, "async_turn_off", (), "Unable to disable hot water boost"),
+    "setpoint-duration": (
+        (VaillantDeviceNumber, "device"), "async_set_native_value", (90,),
+        "Unable to update default setpoint duration"),
+    "water-temperature": (
+        (VaillantWaterHeater, "device"), "async_set_temperature", {"temperature": 50},
+        "Unable to set water temperature"),
+    **{
+        f"water-heater-{mode}": (
+            (VaillantWaterHeater, "device"), "async_set_operation_mode", (mode,),
+            "Unable to set water heater operation mode")
+        for mode in SUPPORTED_WATER_HEATER_MODES
+    },
+}
+PRIVATE = "private-value"
+every_command = pytest.mark.parametrize("command", COMMANDS)
+
+
+def http_error(exception_class, status):
+    """Build an exception whose request and response both hold a private value."""
+    url = "https://example.invalid"
+    request = SimpleNamespace(method="POST", url=url, content=PRIVATE.encode())
+    response = SimpleNamespace(
+        status_code=status, url=url, content=PRIVATE.encode(), elapsed=0
+    )
+    return exception_class("failed", request, response)
+
+
+def prepare(command, **cloud):
+    """Return the coordinator, the simulated cloud and the call, using the real client."""
+    (entity_class, *ids), method, arguments, _ = COMMANDS[command]
+    coordinator = coordinator_for(TWO_HOMES)
+    coordinator.data.modules["thermostat"].measured = SimpleNamespace(temperature=19)
+    client = object.__new__(ThermostatClient)
+    client._post = client._old_post = AsyncMock(**cloud)
+    coordinator.data.client = client
+    call = getattr(entity_class(coordinator, *ids), method)
+    if isinstance(arguments, dict):
+        return coordinator, client._post, lambda: call(**arguments)
+    return coordinator, client._post, lambda: call(*arguments)
+
+
+@every_command
+async def test_accepted_command_is_sent_once_and_refreshed(command):
+    """The baseline for the rejected commands below."""
+    coordinator, cloud, call = prepare(command, return_value={"status": "ok"})
+
+    await call()
+
+    cloud.assert_awaited_once()
+    coordinator.async_request_refresh.assert_awaited_once_with()
+
+
+@every_command
+@pytest.mark.parametrize(
+    ("cloud", "reason"),
+    [
+        ({"return_value": {"status": "error", "body": {"errors": [PRIVATE]}}},
+         "NonOkResponseException"),
+        ({"side_effect": http_error(RequestClientException, 400)},
+         "RequestClientException, HTTP 400"),
+    ],
+    ids=["application-error", "http-400"],
+)
+async def test_rejected_command_reports_its_own_error(command, cloud, reason, caplog):
+    """Raise the operation's error after one request, without refresh or raw response."""
+    coordinator, cloud, call = prepare(command, **cloud)
+    message = COMMANDS[command][-1]
+
+    with pytest.raises(HomeAssistantError) as error:
+        await call()
+
+    assert str(error.value) == message
+    cloud.assert_awaited_once()
+    coordinator.async_request_refresh.assert_not_awaited()
+    assert f"{message}: {reason}" in caplog.messages
+    # Older Home Assistant versions log the traceback of a failed service call.
+    shown = "".join(traceback.format_exception(error.value)) + caplog.text
+    assert PRIVATE not in shown
+
+
+@every_command
+async def test_unauthorized_command_is_still_raised_unchanged(command):
+    """Only the refresh turns this exception into a new login."""
+    unauthorized = http_error(RequestUnauthorizedException, 401)
+    coordinator, cloud, call = prepare(command, side_effect=unauthorized)
+
+    with pytest.raises(RequestUnauthorizedException) as error:
+        await call()
+
+    assert error.value is unauthorized
+    cloud.assert_awaited_once()
+    coordinator.async_request_refresh.assert_not_awaited()
+
+
+def test_error_description_has_no_request_or_response():
+    """Name the exception type and the HTTP status only."""
+    rejected = NonOkResponseException("failed", data=PRIVATE, body=PRIVATE)
+    assert describe_error(rejected) == "NonOkResponseException"
+    assert describe_error(api_error(PRIVATE)) == "ApiException"
+    failed = http_error(RequestClientException, 404)
+    assert describe_error(failed) == "RequestClientException, HTTP 404"

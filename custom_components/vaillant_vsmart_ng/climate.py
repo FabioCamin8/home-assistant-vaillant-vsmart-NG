@@ -19,6 +19,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from vaillant_netatmo_api_ng import (
     ApiException,
+    NonOkResponseException,
     RequestUnauthorizedException,
     SystemMode,
     ThermSetpointMode,
@@ -26,6 +27,7 @@ from vaillant_netatmo_api_ng import (
     ThermMode,
 )
 
+from .command_errors import describe_error
 from .const import (
     DOMAIN,
 )
@@ -191,9 +193,9 @@ class VaillantClimate(VaillantModuleEntity, ClimateEntity):
                 )
             except RequestUnauthorizedException:
                 raise
-            except ApiException as ex:
-                _LOGGER.exception("Unable to set HVAC mode: %s", ex)
-                raise HomeAssistantError("Unable to set HVAC mode") from ex
+            except (ApiException, NonOkResponseException) as ex:
+                _LOGGER.error("Unable to set HVAC mode: %s", describe_error(ex))
+                raise HomeAssistantError("Unable to set HVAC mode") from None
         elif hvac_mode == HVACMode.AUTO:
             try:
                 await self._client.async_set_state_for_room(
@@ -203,9 +205,9 @@ class VaillantClimate(VaillantModuleEntity, ClimateEntity):
                 )
             except RequestUnauthorizedException:
                 raise
-            except ApiException as ex:
-                _LOGGER.exception("Unable to set HVAC mode: %s", ex)
-                raise HomeAssistantError("Unable to set HVAC mode") from ex
+            except (ApiException, NonOkResponseException) as ex:
+                _LOGGER.error("Unable to set HVAC mode: %s", describe_error(ex))
+                raise HomeAssistantError("Unable to set HVAC mode") from None
 
         await self.coordinator.async_request_refresh()
 
@@ -223,9 +225,9 @@ class VaillantClimate(VaillantModuleEntity, ClimateEntity):
                 )
             except RequestUnauthorizedException:
                 raise
-            except ApiException as ex:
-                _LOGGER.exception("Unable to set HVAC preset: %s", ex)
-                raise HomeAssistantError("Unable to set HVAC preset") from ex
+            except (ApiException, NonOkResponseException) as ex:
+                _LOGGER.error("Unable to set HVAC preset: %s", describe_error(ex))
+                raise HomeAssistantError("Unable to set HVAC preset") from None
         elif preset_mode == PRESET_NONE:
             try:
                 await self._client.async_set_home_data(
@@ -235,9 +237,9 @@ class VaillantClimate(VaillantModuleEntity, ClimateEntity):
                 )
             except RequestUnauthorizedException:
                 raise
-            except ApiException as ex:
-                _LOGGER.exception("Unable to set HVAC preset: %s", ex)
-                raise HomeAssistantError("Unable to set HVAC preset") from ex
+            except (ApiException, NonOkResponseException) as ex:
+                _LOGGER.error("Unable to set HVAC preset: %s", describe_error(ex))
+                raise HomeAssistantError("Unable to set HVAC preset") from None
 
         await self.coordinator.async_request_refresh()
 
@@ -264,8 +266,8 @@ class VaillantClimate(VaillantModuleEntity, ClimateEntity):
             )
         except RequestUnauthorizedException:
             raise
-        except ApiException as ex:
-            _LOGGER.exception("Unable to set target temperature: %s", ex)
-            raise HomeAssistantError("Unable to set target temperature") from ex
+        except (ApiException, NonOkResponseException) as ex:
+            _LOGGER.error("Unable to set target temperature: %s", describe_error(ex))
+            raise HomeAssistantError("Unable to set target temperature") from None
 
         await self.coordinator.async_request_refresh()

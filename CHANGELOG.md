@@ -1,5 +1,10 @@
 # Changelog — Home Assistant Vaillant vSMART NG
 
+## Unreleased
+
+- When the cloud rejects a command in an HTTP 200 response, show the error of that action, such as "Unable to set target temperature", instead of the library's exception.
+- Log failed commands with the exception type and HTTP status only. Raw responses and account IDs no longer appear in the log or in the error's traceback.
+
 ## 0.3.0 — Shared vSMART and MiGo sensors
 
 - Distinguish thermostat and gateway connectivity in English and Italian. Existing entity IDs are preserved.
